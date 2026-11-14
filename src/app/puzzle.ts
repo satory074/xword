@@ -29,7 +29,7 @@ import {
   type KeyAction,
 } from "./keyboard";
 import { BAD_CODE_NOTICE, syncOnBoot } from "./sync";
-import { BASE, errorMessage, esc, finePointer, link, notify } from "./ui";
+import { announce, BASE, errorMessage, esc, finePointer, link, notify } from "./ui";
 
 interface PlaySlot extends Slot {
   clue: string;
@@ -200,6 +200,16 @@ class PlayView {
   /** 直近の compositionend の時刻。Safari は IME 確定の Enter を compositionend の後に届けるので、直後の Enter は捨てる */
   private composedAt = Number.NEGATIVE_INFINITY;
   private kbMode: KbMode;
+  // ---- 描画の一時状態 ----
+  /** マスの要素（黒マスは null）。buildGrid で 1 回だけ作る */
+  private cellEls: (HTMLElement | null)[] = [];
+  private chEls: (HTMLElement | null)[] = [];
+  /** 最後に読み上げた語（undefined = まだ描画していない。初回は読み上げない） */
+  private announcedSlot: string | null | undefined = undefined;
+  /** 状態行の文言（答え合わせの結果など）。null なら盤面の状態から決める。盤面へ書き込むと null に戻る */
+  private statusMsg: string | null = null;
+  /** 直前の visualViewport の高さ（OS キーボードが開いたことの検出用） */
+  private lastViewportH = 0;
 
   constructor(
     private root: HTMLElement,
@@ -215,39 +225,54 @@ class PlayView {
   render(): void {
     const s = this.s;
     this.root.innerHTML = `
-      <div class="play">
-        <div class="play-head">
+      <div class="play" data-role="play">
+        <div class="play-bar">
           <h1 class="play-title">${esc(fmtDateJa(s.date))}の問題</h1>
           <div class="play-meta"><span class="timer tnum" data-role="timer">${fmtDuration(s.elapsedSec)}</span></div>
         </div>
         <div class="play-main">
-          <div class="play-left">
-            <div class="xw-grid-wrap">
-              <div class="xw-grid" role="grid" aria-label="クロスワード盤面" data-role="grid"></div>
-              <input class="hidden-input" data-role="hidden" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="カナ入力" inputmode="${this.kbMode === "screen" ? "none" : "text"}" />
+          <div class="board" data-role="board">
+            <div class="clue-bar" data-role="clue-bar">
+              <button type="button" class="clue-nav" data-action="prev-clue" aria-label="前のカギ">‹</button>
+              <button type="button" class="clue-body" data-action="toggle-dir" data-role="current-clue"></button>
+              <button type="button" class="clue-nav" data-action="next-clue" aria-label="次のカギ">›</button>
             </div>
-            <div class="current-clue" data-role="current-clue"></div>
-            <div data-role="keyboard">${keyboardHtml(this.kbMode)}</div>
-            <div class="play-actions">
-              <button class="btn btn-primary" data-action="check">答え合わせ</button>
-              <button class="btn" data-action="reveal">ヒント（このマスの 1 文字）</button>
-              <button class="btn btn-ghost" data-action="clear">入力を消す</button>
+            <div class="xw-grid-wrap">
+              <div class="xw-grid" data-role="grid" aria-hidden="true"></div>
+              <input class="hidden-input" data-role="hidden" type="text" tabindex="-1" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="解答の入力" aria-describedby="xw-cell-desc" inputmode="${this.kbMode === "screen" ? "none" : "text"}" />
+            </div>
+            <p id="xw-cell-desc" class="visually-hidden" data-role="cell-desc"></p>
+            <div class="kb-wrap" data-role="keyboard">${keyboardHtml(this.kbMode)}</div>
+            <div class="board-tools" data-role="tools">
+              <p class="board-status" data-role="status"></p>
+              <div class="tool-buttons">
+                <button type="button" class="btn" data-action="reveal" aria-describedby="xw-hint-note">ヒント（1文字）</button>
+                <button type="button" class="btn btn-primary" data-action="check">答え合わせ</button>
+                <button type="button" class="btn btn-ghost" data-action="clear">入力を消す</button>
+              </div>
+              <span id="xw-hint-note" class="visually-hidden">開いた文字数は記録と共有文に残ります</span>
             </div>
             <div data-role="result"></div>
           </div>
-          <div class="play-right">
-            <section class="clues">
-              <h2>ヨコのカギ</h2>
-              <ol data-role="clues-A">${this.cluesHtml("A")}</ol>
-              <h2>タテのカギ</h2>
-              <ol data-role="clues-D">${this.cluesHtml("D")}</ol>
-            </section>
-          </div>
+          <section class="clue-lists" data-role="clue-lists" aria-label="カギ一覧">
+            <div class="clue-cols">
+              <div class="clue-col">
+                <h2>ヨコのカギ</h2>
+                <ol>${this.cluesHtml("A")}</ol>
+              </div>
+              <div class="clue-col">
+                <h2>タテのカギ</h2>
+                <ol>${this.cluesHtml("D")}</ol>
+              </div>
+            </div>
+          </section>
         </div>
       </div>`;
     this.hidden = this.root.querySelector<HTMLInputElement>('[data-role="hidden"]')!;
+    this.buildGrid();
     this.bind();
     this.refresh();
+    this.fitBoard();
     if (s.solved) this.renderSolved();
     else {
       this.startTimer();
@@ -257,17 +282,44 @@ class PlayView {
   }
 
   private cluesHtml(dir: Dir): string {
+    // data-slot は button だけに付ける（li にも付けると件数が倍になる）
     return this.s.slots
       .filter((x) => x.dir === dir)
-      .map((x) => `<li data-slot="${x.id}"><span class="clue-num">${x.num}</span><span class="clue-text">${esc(x.clue)}</span><span class="clue-len">(${x.len})</span></li>`)
+      .map(
+        (x) =>
+          `<li><button type="button" class="clue-item" data-slot="${x.id}"><span class="clue-num">${x.num}</span><span class="clue-text">${esc(x.clue)}</span><span class="clue-len">(${x.len})</span></button></li>`,
+      )
       .join("");
+  }
+
+  /** 49 マスを 1 回だけ作る。以後は renderGrid がクラスと文字だけ差し替える（打鍵ごとに作り直さない） */
+  private buildGrid(): void {
+    const s = this.s;
+    const numAt = new Map<number, number>();
+    for (const sl of s.slots) numAt.set(cellIndex(sl.r, sl.c), sl.num);
+    let html = "";
+    for (let i = 0; i < CELLS; i++) {
+      // 黒マスには data-cell を付けない（クリック対象外。domtest は data-cell の数で白マスを数える）
+      if (s.cells[i] === BLACK) {
+        html += `<div class="xw-cell is-black"></div>`;
+        continue;
+      }
+      const num = numAt.get(i);
+      html += `<div class="xw-cell" data-cell="${i}">${num ? `<span class="xw-num">${num}</span>` : ""}<span class="xw-ch"></span></div>`;
+    }
+    const grid = this.root.querySelector<HTMLElement>('[data-role="grid"]')!;
+    grid.innerHTML = html;
+    this.cellEls = Array.from({ length: CELLS }, () => null);
+    this.chEls = Array.from({ length: CELLS }, () => null);
+    for (const el of grid.querySelectorAll<HTMLElement>("[data-cell]")) {
+      const i = Number(el.dataset.cell);
+      this.cellEls[i] = el;
+      this.chEls[i] = el.querySelector<HTMLElement>(".xw-ch");
+    }
   }
 
   private renderGrid(): void {
     const s = this.s;
-    const grid = this.root.querySelector<HTMLElement>('[data-role="grid"]')!;
-    const numAt = new Map<number, number>();
-    for (const sl of s.slots) numAt.set(cellIndex(sl.r, sl.c), sl.num);
     const word = new Set(this.selected ? (this.currentSlot()?.cells ?? []) : []);
     // 変換中の文字列・未確定ローマ字を薄く重ねる（state には書かない）
     const overlay = new Map<number, string>();
@@ -276,13 +328,10 @@ class PlayView {
     } else if (this.romaji && this.romaji !== "N" && !s.revealed.has(s.cursor)) {
       overlay.set(s.cursor, this.romaji);
     }
-    let html = "";
     for (let i = 0; i < CELLS; i++) {
+      const el = this.cellEls[i];
+      if (!el) continue;
       const ch = s.cells[i]!;
-      if (ch === BLACK) {
-        html += `<div class="xw-cell is-black" role="gridcell" aria-hidden="true"></div>`;
-        continue;
-      }
       const cls = ["xw-cell"];
       if (i === s.cursor) cls.push(this.selected ? "is-cursor" : "is-cursor is-pointing");
       if (word.has(i)) cls.push("is-word");
@@ -291,29 +340,115 @@ class PlayView {
       if (s.revealed.has(i)) cls.push("is-revealed");
       const ov = overlay.get(i);
       if (ov !== undefined) cls.push("is-preview");
+      const className = cls.join(" ");
+      if (el.className !== className) el.className = className;
       const shown = ov ?? (ch === EMPTY ? "" : ch);
-      const num = numAt.get(i);
-      html += `<div class="${cls.join(" ")}" role="gridcell" data-cell="${i}" aria-label="${num ? `${num} ` : ""}${ch === EMPTY ? "空" : ch}">
-        ${num ? `<span class="xw-num">${num}</span>` : ""}<span class="xw-ch">${esc(shown)}</span></div>`;
+      const chEl = this.chEls[i]!;
+      if (chEl.textContent !== shown) chEl.textContent = shown;
     }
-    grid.innerHTML = html;
   }
 
   private renderClueState(): void {
+    const s = this.s;
     const cur = this.selected ? this.currentSlot() : undefined;
-    for (const li of this.root.querySelectorAll<HTMLElement>("[data-slot]")) {
-      li.classList.toggle("is-active", li.dataset.slot === cur?.id);
-      const slot = this.s.slots.find((x) => x.id === li.dataset.slot)!;
-      li.classList.toggle("is-filled", slot.cells.every((c) => this.s.cells[c] !== EMPTY));
+    // 交差するカギ（カーソルのマスを通る反対向きの語）は一覧で淡く示す
+    const cross = cur ? s.slots.find((x) => x.dir !== cur.dir && x.cells.includes(s.cursor)) : undefined;
+    let active: HTMLElement | null = null;
+    for (const btn of this.root.querySelectorAll<HTMLElement>("[data-slot]")) {
+      const slot = s.slots.find((x) => x.id === btn.dataset.slot)!;
+      const isActive = slot.id === cur?.id;
+      btn.classList.toggle("is-active", isActive);
+      btn.classList.toggle("is-cross", slot.id === cross?.id);
+      btn.classList.toggle("is-filled", slot.cells.every((c) => s.cells[c] !== EMPTY));
+      if (isActive) {
+        btn.setAttribute("aria-current", "true");
+        active = btn;
+      } else btn.removeAttribute("aria-current");
     }
     const bar = this.root.querySelector<HTMLElement>('[data-role="current-clue"]')!;
-    bar.innerHTML = cur
+    const barHtml = cur
       ? `<span class="clue-dir">${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}</span> ${esc(cur.clue)} <span class="clue-len">(${cur.len})</span>`
-      : this.selected
-        ? ""
-        : `<span class="muted">Enter でこのマスの語を選ぶ（もう一度 Enter で縦横を切り替え）</span>`;
-    const active = this.root.querySelector<HTMLElement>(`[data-slot="${cur?.id}"]`);
-    if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
+      : `<span class="muted">Enter（または同じマスをもう一度）でこのマスの語を選ぶ</span>`;
+    if (bar.innerHTML !== barHtml) bar.innerHTML = barHtml;
+    bar.setAttribute("aria-label", cur ? `${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}。押すと縦横を切り替え` : "このマスの語を選ぶ");
+    this.scrollClueIntoList(active);
+
+    // 隠し input の説明（今のカギと何文字目か）。語が変わったときだけ読み上げる
+    const desc = this.root.querySelector<HTMLElement>('[data-role="cell-desc"]')!;
+    const ch = s.cells[s.cursor]!;
+    const chText = ch === EMPTY ? "空" : ch;
+    desc.textContent = cur
+      ? `${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}、${cur.clue}（${cur.len} 文字）、${cur.cells.indexOf(s.cursor) + 1} 文字目、${chText}`
+      : `${Math.floor(s.cursor / SIZE) + 1} 行 ${(s.cursor % SIZE) + 1} 列、${chText}。Enter で語を選ぶ`;
+    const key = cur?.id ?? null;
+    if (key !== this.announcedSlot) {
+      if (this.announcedSlot !== undefined && cur) announce(`${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}、${cur.clue}、${cur.len} 文字`);
+      this.announcedSlot = key;
+    }
+  }
+
+  /** カギ一覧が自分でスクロールする（PC の）ときだけ、選択中の行が見えるように一覧の中だけ動かす。ページはスクロールさせない */
+  private scrollClueIntoList(btn: HTMLElement | null): void {
+    const list = this.root.querySelector<HTMLElement>('[data-role="clue-lists"]');
+    if (!btn || !list || list.scrollHeight <= list.clientHeight) return;
+    const top = btn.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+    const bottom = top + btn.offsetHeight;
+    if (top < list.scrollTop || bottom > list.scrollTop + list.clientHeight) list.scrollTop = Math.max(0, top - list.clientHeight / 3);
+  }
+
+  /** 状態行（答え合わせの結果など）。トーストと違って次の入力まで残る */
+  private renderStatus(): void {
+    const s = this.s;
+    const el = this.root.querySelector<HTMLElement>('[data-role="status"]');
+    if (!el) return;
+    const allFilled = s.cells.every((ch) => ch !== EMPTY);
+    const msg = this.statusMsg ?? (allFilled && !s.solved ? "全部埋まりました。答え合わせできます" : "");
+    if (el.textContent !== msg) el.textContent = msg;
+    this.root.querySelector<HTMLElement>('[data-action="check"]')?.classList.toggle("is-ready", allFilled && !s.solved && this.statusMsg === null);
+  }
+
+  /** 状態行に出して読み上げる。次に盤面へ書き込むまで残る */
+  private setStatus(msg: string): void {
+    this.statusMsg = msg;
+    this.renderStatus();
+    announce(msg);
+  }
+
+  /**
+   * マスの大きさを、見えている高さに収まるように決める（幅の上限は CSS の 100cqi）。
+   * OS キーボードが開いている間（隠し input にフォーカス・ピンチズームしていない）は visualViewport の高さを使う。
+   * 端末キーボードでは カギ欄＋盤面＋操作列、50 音モードでは さらにボタン列まで が入るようにする
+   */
+  private fitBoard(): void {
+    const play = this.root.querySelector<HTMLElement>('[data-role="play"]');
+    const bar = this.root.querySelector<HTMLElement>('[data-role="clue-bar"]');
+    const kb = this.root.querySelector<HTMLElement>('[data-role="keyboard"]');
+    const tools = this.root.querySelector<HTMLElement>('[data-role="tools"]');
+    if (!play || !bar || !kb || !tools) return;
+    const vv = window.visualViewport;
+    const focused = document.activeElement === this.hidden;
+    const vh = focused && vv && Math.abs(vv.scale - 1) < 0.01 ? vv.height : window.innerHeight;
+    const chrome = bar.offsetHeight + kb.offsetHeight + (this.kbMode === "screen" ? tools.offsetHeight : 0) + 28;
+    const v = `${Math.max(28, Math.floor((vh - chrome) / 7))}px`;
+    if (play.style.getPropertyValue("--cell-h") !== v) play.style.setProperty("--cell-h", v);
+  }
+
+  /** 盤面（カギ欄から）を画面の上端に寄せる。OS キーボードが開いた直後と、50 音パネルが画面からはみ出すときに使う */
+  private alignBoard(): void {
+    const board = this.root.querySelector<HTMLElement>('[data-role="board"]');
+    if (board && typeof board.scrollIntoView === "function") board.scrollIntoView({ block: "start" });
+  }
+
+  private onViewportResize(): void {
+    const vv = window.visualViewport;
+    const h = vv?.height ?? window.innerHeight;
+    const opened = this.lastViewportH > 0 && h < this.lastViewportH - 120;
+    this.lastViewportH = h;
+    this.fitBoard();
+    // OS キーボードが開いた。iOS はキーボードの動きが終わってから自分でもスクロールするので、その後に揃える
+    if (opened && this.kbMode === "device" && !finePointer() && document.activeElement === this.hidden) {
+      setTimeout(() => this.alignBoard(), 150);
+    }
   }
 
   private renderSolved(): void {
@@ -332,9 +467,11 @@ class PlayView {
         <button class="btn btn-primary" data-action="share">結果をコピー</button>
         <a class="btn" href="${link("archive")}">過去の問題へ</a>
       </div></div>`;
-    this.root.querySelector<HTMLElement>('[data-role="keyboard"]')!.style.display = "none";
-    for (const b of this.root.querySelectorAll<HTMLButtonElement>('[data-action="check"],[data-action="reveal"],[data-action="clear"]')) b.disabled = true;
+    // 操作（キー・ボタン）の場所を結果パネルに譲る
+    this.root.querySelector<HTMLElement>('[data-role="keyboard"]')!.hidden = true;
+    this.root.querySelector<HTMLElement>('[data-role="tools"]')!.hidden = true;
     this.hidden.blur(); // 完成したら OS キーボードを閉じる
+    this.fitBoard();
   }
 
   // ---- 入力 ----
@@ -361,6 +498,7 @@ class PlayView {
       const key = actionFromEvent(ev);
       if (key) {
         ev.preventDefault();
+        this.commitComposition();
         this.flushPendingRomaji();
         this.onKey(key);
         this.focusHidden();
@@ -368,6 +506,14 @@ class PlayView {
       }
       const btn = target.closest<HTMLElement>("[data-action]");
       const action = btn?.dataset.action;
+      // カギ欄: ‹ › で前後のカギ、本文で縦横の切り替え（同じマスをもう一度タップ・Enter と同じ）
+      if (action === "prev-clue" || action === "next-clue") this.nextSlot(action === "next-clue" ? 1 : -1);
+      if (action === "toggle-dir") {
+        this.commitComposition();
+        this.flushPendingRomaji();
+        this.onKey({ type: "toggleDir" });
+        this.focusHidden();
+      }
       if (action === "kb-mode") this.setKbMode(btn!.dataset.mode === "screen" ? "screen" : "device");
       if (action === "check") void this.check();
       if (action === "reveal") void this.reveal();
@@ -401,10 +547,25 @@ class PlayView {
       this.composing = false;
       this.preview = "";
       this.consumeHidden(true);
+      this.fitBoard();
     });
+    this.hidden.addEventListener("focus", () => this.fitBoard());
+    // OS キーボードの開閉・回転・ピンチズームでマスの大きさを合わせ直す
+    this.lastViewportH = window.visualViewport?.height ?? window.innerHeight;
+    window.visualViewport?.addEventListener("resize", () => this.onViewportResize());
+    window.addEventListener("resize", () => this.fitBoard());
     this.hidden.addEventListener("keydown", (ev) => {
       // 229 = Chrome/Edge が IME 処理中に出す "Process"
       if (ev.isComposing || ev.keyCode === 229 || this.composing) return;
+      // Esc: 盤面から出る（Tab は語の移動に使っているので、カギ一覧やボタンへはここから Tab で進む）。
+      // 隠し input は tabindex=-1 で Tab 順に入れない（入ると Tab が語の移動に取られて出られない）。
+      // 盤面へはカギ欄・カギ一覧のボタン（Enter）かマスのクリックで戻る
+      if (ev.key === "Escape") {
+        this.flushPendingRomaji();
+        this.refresh();
+        this.root.querySelector<HTMLElement>('[data-role="current-clue"]')?.focus();
+        return;
+      }
       if (ev.key === "Backspace") {
         ev.preventDefault();
         if (this.romaji && this.romaji !== "N") this.popRomaji();
@@ -418,9 +579,9 @@ class PlayView {
       const step: Record<string, [number, number]> = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0] };
       const d = step[ev.key];
       if (d) {
-        ev.preventDefault();
         this.flushPendingRomaji();
-        this.moveFree(d[0], d[1]);
+        // 動けたときだけ既定動作を止める（端で行き先が無ければページのスクロールに任せる）
+        if (this.moveFree(d[0], d[1])) ev.preventDefault();
         return;
       }
       const map: Record<string, KeyAction> = {
@@ -490,7 +651,10 @@ class PlayView {
     }
     s.cursor = p.cursor;
     this.lastTyped = p.writes.length ? p.writes[p.writes.length - 1]!.cell : null;
-    if (p.writes.length) this.saveProgress();
+    if (p.writes.length) {
+      this.statusMsg = null;
+      this.saveProgress();
+    }
   }
 
   /** 未確定ローマ字を確定（n → ン、他は捨てる）。カーソル移動・タップ・Enter の前に呼ぶ */
@@ -518,17 +682,18 @@ class PlayView {
     // focus() だけでは再表示されないので、一度 blur してから focus する
     if (this.kbMode === "device" && !finePointer() && document.activeElement === this.hidden) this.hidden.blur();
     this.hidden.focus({ preventScroll: true });
+    // 50 音パネル（スマホ）: パネルが画面からはみ出していたら盤面を上に寄せる（OS キーボードは出ないので iOS のスクロールと取り合わない）
+    if (this.kbMode === "screen" && !finePointer()) {
+      const kb = this.root.querySelector<HTMLElement>('[data-role="keyboard"]');
+      if (kb && kb.getBoundingClientRect().bottom > window.innerHeight) this.alignBoard();
+    }
   }
 
-  /** 隠し input をカーソルのマスに重ねる（IME の候補窓がマスの横に出る。iOS は盤面へスクロールする） */
+  /** 隠し input をカーソルのマスに重ねる（IME の候補窓がマスの横に出る）。位置は CSS が --r/--c と --cell から計算するので、マスの大きさが変わってもずれない */
   private placeHidden(): void {
-    const cell = this.root.querySelector<HTMLElement>(`[data-cell="${this.s.cursor}"]`);
-    if (!cell) return;
     const st = this.hidden.style;
-    st.left = `${cell.offsetLeft}px`;
-    st.top = `${cell.offsetTop}px`;
-    st.width = `${cell.offsetWidth}px`;
-    st.height = `${cell.offsetHeight}px`;
+    st.setProperty("--r", String(Math.floor(this.s.cursor / SIZE)));
+    st.setProperty("--c", String(this.s.cursor % SIZE));
   }
 
   private setKbMode(mode: KbMode): void {
@@ -542,6 +707,7 @@ class PlayView {
     this.hidden.setAttribute("inputmode", mode === "screen" ? "none" : "text");
     this.hidden.blur();
     this.refresh();
+    this.fitBoard();
     this.focusHidden();
   }
 
@@ -549,7 +715,7 @@ class PlayView {
    * 矢印キー: 盤面を (dr, dc) の向きに次の白マスまで動く（黒マスは飛ばす。端なら動かない）。
    * 選ばれている語の中にとどまる間は選択のまま。語の外に出たら未選択（Enter で選ぶ）
    */
-  private moveFree(dr: number, dc: number): void {
+  private moveFree(dr: number, dc: number): boolean {
     const s = this.s;
     const word = this.selected ? this.currentSlot() : undefined;
     let r = Math.floor(s.cursor / SIZE) + dr;
@@ -562,12 +728,14 @@ class PlayView {
         this.selected = word !== undefined && word.cells.includes(i);
         // Enter で選ぶ語の向き: 今の向きの語が無いマスなら反対向き（クリックと同じ）
         if (!this.currentSlot()) s.dir = s.dir === "A" ? "D" : "A";
-        break;
+        this.refresh();
+        return true;
       }
       r += dr;
       c += dc;
     }
     this.refresh();
+    return false;
   }
 
   private onCellTap(i: number): void {
@@ -671,6 +839,7 @@ class PlayView {
   private setCell(i: number, ch: string): void {
     this.s.cells[i] = ch;
     if (this.s.mask) this.s.mask[i] = "_";
+    this.statusMsg = null;
     this.saveProgress();
   }
 
@@ -685,6 +854,7 @@ class PlayView {
   private refresh(): void {
     this.renderGrid();
     this.renderClueState();
+    this.renderStatus();
     this.placeHidden();
   }
 
@@ -695,6 +865,7 @@ class PlayView {
     s.mask = null;
     this.romaji = "";
     this.lastTyped = null;
+    this.statusMsg = null;
     this.saveProgress();
     this.refresh();
     if (finePointer()) this.focusHidden();
@@ -750,7 +921,7 @@ class PlayView {
     const s = this.s;
     if (s.solved || this.busy) return;
     if (!s.cells.some((ch) => ch !== BLACK && ch !== EMPTY)) {
-      notify("まだ何も入力されていません", { error: true });
+      this.setStatus("まだ何も入力されていません");
       return;
     }
     this.busy = true;
@@ -764,10 +935,13 @@ class PlayView {
         clearProgress(this.deps.storage, s.date);
       } else {
         this.saveProgress();
-        const empty = s.cells.filter((ch) => ch === EMPTY).length;
-        notify(`正解 ${r.correct} / ${r.total} マス${empty ? `（空欄 ${empty}）` : ""}`);
       }
       this.recordResult(r.correct, r.total, r.solved);
+      if (!r.solved) {
+        // 結果はトーストではなく状態行に残す（次に書き込むまで消えない）。誤りマスは赤くなる
+        const empty = s.cells.filter((ch) => ch === EMPTY).length;
+        this.setStatus(`正解 ${r.correct} / ${r.total} マス${empty ? `（空欄 ${empty}）` : ""}`);
+      }
       this.refresh();
       if (r.solved) this.renderSolved();
       else if (finePointer()) this.focusHidden();
@@ -786,7 +960,7 @@ class PlayView {
     if (s.solved || this.busy || !slot) return;
     const cell = s.cursor;
     if (s.revealed.has(cell)) {
-      notify("このマスはすでに表示されています");
+      this.setStatus("このマスはすでに表示されています");
       return;
     }
     this.busy = true;
@@ -797,9 +971,9 @@ class PlayView {
       if (s.mask) s.mask[cell] = "1";
       s.reveals++;
       this.saveProgress();
+      this.setStatus(`${slot.dir === "A" ? "ヨコ" : "タテ"} ${slot.num} の 1 文字を表示しました（ヒント ${s.reveals} 文字目）`);
       this.refresh();
       if (finePointer()) this.focusHidden();
-      notify(`${slot.dir === "A" ? "ヨコ" : "タテ"} ${slot.num} の 1 文字を表示しました`);
     } catch (e) {
       notify(errorMessage(e), { error: true });
     } finally {
