@@ -4,7 +4,7 @@
 import { errorKey } from "../lib/errors";
 import { applyServerRows, clearLink, markSynced, readLink, readResults, unsyncedFor, writeLink } from "../lib/storage";
 import type { AppDeps, BookSync, LocalResult, Link, SyncItem } from "../lib/types";
-import { errorMessage, showToast } from "./ui";
+import { errorMessage, notify } from "./ui";
 
 const toItem = ([date, r]: [string, LocalResult]): SyncItem => ({
   date,
@@ -37,7 +37,7 @@ export async function syncWithServer(deps: AppDeps): Promise<Link | null> {
   } catch (e) {
     if (errorKey(e) !== "BAD_CODE") throw e;
     clearLink(deps.storage);
-    showToast(BAD_CODE_NOTICE, true);
+    notify(BAD_CODE_NOTICE, { error: true });
     return null;
   }
 }
@@ -47,7 +47,7 @@ export async function syncOnBoot(deps: AppDeps): Promise<Link | null> {
   try {
     return await syncWithServer(deps);
   } catch (e) {
-    showToast(`記録の同期に失敗しました: ${errorMessage(e)}`, true);
+    notify(`記録の同期に失敗しました: ${errorMessage(e)}`, { error: true });
     return readLink(deps.storage);
   }
 }

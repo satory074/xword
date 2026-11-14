@@ -1,25 +1,45 @@
 ---
 import "../styles/globals.css";
 
+export type PageKey = "today" | "archive" | "mypage";
+
 interface Props {
   title: string;
+  page: PageKey;
   description?: string;
 }
-const { title, description = "毎日1問、7×7のカタカナクロスワード。引き継ぎコードで端末をまたいで記録を残せます。" } = Astro.props;
+const { title, page, description = "毎日1問、7×7のカタカナクロスワード。引き継ぎコードで端末をまたいで記録を残せます。" } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const NAV: { key: PageKey; label: string; path: string }[] = [
+  { key: "today", label: "今日の問題", path: "" },
+  { key: "archive", label: "過去の問題", path: "archive" },
+  { key: "mypage", label: "マイページ", path: "mypage" },
+];
 ---
 
 <!doctype html>
 <html lang="ja">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
-    <link rel="icon" type="image/svg+xml" href={`${import.meta.env.BASE_URL}favicon.svg`} />
+    <!-- maximum-scale は付けない（ピンチズームを止めない）。resizes-content: Chrome Android で OS キーボードが出たら layout viewport ごと縮める -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#f7f3ea" />
+    <meta name="theme-color" content="#f7f3ea" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#191714" media="(prefers-color-scheme: dark)" />
   </head>
   <body>
-    <header id="site-header" class="site-header"></header>
+    <!-- ヘッダーは静的に出す（JS 前でもナビが使え、後から差し込んでレイアウトがずれることもない） -->
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href={base}>x<span class="brand-accent">word</span></a>
+        <nav class="header-nav" aria-label="サイト">
+          {NAV.map((n) => <a href={base + n.path} aria-current={n.key === page ? "page" : undefined}>{n.label}</a>)}
+        </nav>
+      </div>
+    </header>
     <main id="app" class="wrap">
       <noscript>このアプリの利用には JavaScript が必要です。</noscript>
     </main>
@@ -28,6 +48,10 @@ const { title, description = "毎日1問、7×7のカタカナクロスワード
         <p>xword — 毎日 0 時（日本時間）に新しい問題。小さい「ッ・ャ・ュ・ョ」は大きく、「ー」は 1 マスに入れます。</p>
       </div>
     </footer>
+    <!-- 通知: 見た目のトーストと、読み上げ用のライブ領域（ページ読み込み時から置いておく。ui.ts の notify / announce） -->
+    <div class="toasts" role="region" aria-label="通知"></div>
+    <div id="xw-live" class="visually-hidden" role="status"></div>
+    <div id="xw-alert" class="visually-hidden" role="alert"></div>
     <slot />
   </body>
 </html>

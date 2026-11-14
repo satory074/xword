@@ -119,8 +119,8 @@ function makeWorld(opts: { badCode?: boolean } = {}): World {
 }
 
 // ---- jsdom ----
-function setupDom(): { root: HTMLElement; header: HTMLElement; hidden: () => HTMLInputElement } {
-  const dom = new JSDOM(`<!doctype html><html><body><header id="site-header"></header><main id="app"></main></body></html>`, {
+function setupDom(): { root: HTMLElement; hidden: () => HTMLInputElement } {
+  const dom = new JSDOM(`<!doctype html><html><body><main id="app"></main></body></html>`, {
     url: "http://localhost/xword/",
     pretendToBeVisual: true,
   });
@@ -136,14 +136,13 @@ function setupDom(): { root: HTMLElement; header: HTMLElement; hidden: () => HTM
   g.history = dom.window.history;
   Object.defineProperty(globalThis, "location", { value: dom.window.location, configurable: true });
   const root = dom.window.document.getElementById("app")!;
-  const header = dom.window.document.getElementById("site-header")!;
-  return { root, header, hidden: () => root.querySelector<HTMLInputElement>('[data-role="hidden"]')! };
+  return { root, hidden: () => root.querySelector<HTMLInputElement>('[data-role="hidden"]')! };
 }
 
 async function bootPuzzle(deps: AppDeps) {
   const { boot } = await import("../src/app/puzzle");
   const dom = setupDom();
-  await boot(dom.root, dom.header, deps);
+  await boot(dom.root, deps);
   await tick();
   return dom;
 }
@@ -390,7 +389,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   };
   const { boot } = await import("../src/app/mypage");
   const dom = setupDom();
-  await boot(dom.root, dom.header, { api: world.api, storage: kv, now: () => NOW });
+  await boot(dom.root, { api: world.api, storage: kv, now: () => NOW });
   const press = async (action: string) => {
     dom.root.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click();
     await tick();

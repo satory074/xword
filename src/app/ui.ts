@@ -1,4 +1,5 @@
 // DOM 層の共有ヘルパー。lib（純ロジック）はここから import してよいが逆は禁止。
+// window.* の新しめの API（dialog・popover・visualViewport 等）は、jsdom や古いブラウザで無いことがあるので必ず有無を確かめて使う。
 import type { KV } from "../lib/types";
 
 // Astro ビルド時は import.meta.env.BASE_URL（末尾スラッシュ付き）、tsx/jsdom 実行時は "/"
@@ -25,13 +26,114 @@ export function renderErrorPanel(root: HTMLElement, msg: string): void {
   root.innerHTML = `<pre class="error-panel">${esc(msg)}</pre>`;
 }
 
-export function showToast(msg: string, isError = false): void {
-  document.querySelector(".toast")?.remove();
+// ---- 通知 ----
+// 読み上げはページ読み込み時からある #xw-live（polite）/ #xw-alert（assertive）に書く。見た目のトーストは .toasts に出す。
+// Layout.astro が置くが、domtest の DOM には無いので無ければ作る。
+
+function region(id: string, role: "status" | "alert"): HTMLElement {
+  let el = document.getElementById(id);
+  if (!el) {
+    el = document.createElement("div");
+    el.id = id;
+    el.className = "visually-hidden";
+    el.setAttribute("role", role);
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+function toastRegion(): HTMLElement {
+  let el = document.querySelector<HTMLElement>(".toasts");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "toasts";
+    el.setAttribute("role", "region");
+    el.setAttribute("aria-label", "通知");
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+/**
+ * スクリーンリーダーに読み上げる（見た目には出さない）。同じ文言を続けて読ませるため、一度空にしてから書く。
+ * urgent は通信失敗など、すぐ知らせるべきものだけ
+ */
+export function announce(msg: string, urgent = false): void {
+  const el = urgent ? region("xw-alert", "alert") : region("xw-live", "status");
+  el.textContent = "";
+  setTimeout(() => {
+    el.textContent = msg;
+  }, 50);
+}
+
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * 結果の通知（トースト＋読み上げ）。情報は 6 秒で消え、エラーは ✕ で閉じるまで残す。
+ * トーストにしか出ない情報を作らないこと（答え合わせの結果などは画面の状態行にも出す）
+ */
+export function notify(msg: string, opts: { error?: boolean } = {}): void {
+  const box = toastRegion();
+  box.replaceChildren();
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = null;
   const t = document.createElement("div");
-  t.className = "toast" + (isError ? " toast-error" : "");
-  t.textContent = msg;
-  document.body.appendChild(t);
-  setTimeout(() => t.remove(), 4000);
+  t.className = "toast" + (opts.error ? " toast-error" : "");
+  const text = document.createElement("span");
+  text.textContent = msg;
+  t.appendChild(text);
+  if (opts.error) {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "toast-close";
+    close.setAttribute("aria-label", "閉じる");
+    close.textContent = "✕";
+    close.addEventListener("click", () => t.remove());
+    t.appendChild(close);
+  } else {
+    toastTimer = setTimeout(() => t.remove(), 6000);
+  }
+  box.appendChild(t);
+  announce(msg, opts.error === true);
+}
+
+// ---- dialog / popover（無い環境では属性の切り替えで代用）----
+
+export function openDialog(d: HTMLDialogElement): void {
+  if (typeof d.showModal === "function") {
+    if (!d.open) d.showModal();
+  } else {
+    d.setAttribute("open", "");
+  }
+}
+
+export function closeDialog(d: HTMLDialogElement, returnValue = ""): void {
+  if (typeof d.close === "function") {
+    if (d.open) d.close(returnValue);
+  } else {
+    d.removeAttribute("open");
+  }
+}
+
+/** popover 属性が使えるか（iOS Safari は 18.3 から） */
+export function supportsPopover(): boolean {
+  return typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");
+}
+
+/** popover の開閉。使えない環境では hidden 属性で代用する（その場合 popover 属性は付けないこと） */
+export function togglePopover(el: HTMLElement, force?: boolean): void {
+  const p = el as HTMLElement & { togglePopover?: (force?: boolean) => boolean };
+  if (supportsPopover() && el.hasAttribute("popover") && typeof p.togglePopover === "function") {
+    p.togglePopover(force);
+  } else {
+    const show = force ?? el.hidden;
+    el.hidden = !show;
+  }
+}
+
+/** マウス等の精密ポインタがある端末（≒ PC）。jsdom は matchMedia が無いので false */
+export function finePointer(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 }
 
 /** localStorage の KV 実装。使えない環境（プライベートモード等）では黙ってメモリにフォールバック */

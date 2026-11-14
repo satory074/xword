@@ -5,9 +5,8 @@ import { errorKey } from "../lib/errors";
 import { clearLink, readResults, writeLink } from "../lib/storage";
 import { computeStats } from "../lib/stats";
 import type { AppDeps, Link } from "../lib/types";
-import { mountHeader } from "./header";
 import { BAD_CODE_NOTICE, issueCode, linkWithCode, syncOnBoot } from "./sync";
-import { errorMessage, esc, showToast } from "./ui";
+import { errorMessage, esc, notify } from "./ui";
 
 /** 表示用に 4 文字ごとに区切る（正規化はサーバーだけが行う） */
 export const fmtCode = (code: string): string => code.replace(/(.{4})(?=.)/g, "$1-");
@@ -22,8 +21,7 @@ interface View {
   busy: boolean;
 }
 
-export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps): Promise<void> {
-  mountHeader(header, "mypage");
+export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   const v: View = { link: await syncOnBoot(deps), shown: false, armed: null, busy: false };
   const render = () => {
     root.innerHTML = pageHtml(deps, v);
@@ -55,14 +53,14 @@ export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps
       if (action === "issue") {
         v.link = await issueCode(deps);
         v.shown = true;
-        showToast("コードを発行しました。控えておいてください");
+        notify("コードを発行しました。控えておいてください");
       } else if (action === "enter") {
         if (!value.trim()) {
-          showToast("コードを入力してください", true);
+          notify("コードを入力してください", { error: true });
         } else {
           v.link = await linkWithCode(deps, value);
           v.shown = false;
-          showToast("引き継ぎました");
+          notify("引き継ぎました");
         }
       } else if (!link) {
         // 以下は連携中の操作
@@ -71,34 +69,34 @@ export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps
       } else if (action === "copy") {
         try {
           await navigator.clipboard.writeText(fmtCode(link.code));
-          showToast("コードをコピーしました");
+          notify("コードをコピーしました");
         } catch {
           v.shown = true;
-          showToast("コピーできませんでした。表示したコードを書き写してください", true);
+          notify("コピーできませんでした。表示したコードを書き写してください", { error: true });
         }
       } else if (action === "rotate" && confirmed(armed, "rotate")) {
         v.link = { bookId: link.bookId, code: await deps.api.rotateCode(link.code) };
         writeLink(deps.storage, v.link);
         v.shown = true;
-        showToast("新しいコードにしました。ほかの端末では入力し直してください");
+        notify("新しいコードにしました。ほかの端末では入力し直してください");
       } else if (action === "unlink" && confirmed(armed, "unlink")) {
         clearLink(deps.storage);
         v.link = null;
-        showToast("この端末の連携を外しました。コードがあればいつでも戻せます");
+        notify("この端末の連携を外しました。コードがあればいつでも戻せます");
       } else if (action === "delete" && confirmed(armed, "delete")) {
         await deps.api.deleteBook(link.code);
         clearLink(deps.storage);
         v.link = null;
-        showToast("サーバーの記録を削除しました。この端末の記録は残っています");
+        notify("サーバーの記録を削除しました。この端末の記録は残っています");
       }
     } catch (e) {
       if (action !== "enter" && errorKey(e) === "BAD_CODE") {
         // 別の端末で作り直された・削除された
         clearLink(deps.storage);
         v.link = null;
-        showToast(BAD_CODE_NOTICE, true);
+        notify(BAD_CODE_NOTICE, { error: true });
       } else {
-        showToast(errorMessage(e), true);
+        notify(errorMessage(e), { error: true });
       }
     } finally {
       v.busy = false;

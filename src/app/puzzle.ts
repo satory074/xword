@@ -18,7 +18,6 @@ import {
   type Progress,
 } from "../lib/storage";
 import type { AppDeps, Link, LocalResult, PublicPuzzle } from "../lib/types";
-import { mountHeader } from "./header";
 import {
   actionFromEvent,
   keyboardHtml,
@@ -30,7 +29,7 @@ import {
   type KeyAction,
 } from "./keyboard";
 import { BAD_CODE_NOTICE, syncOnBoot } from "./sync";
-import { BASE, errorMessage, esc, link, showToast } from "./ui";
+import { BASE, errorMessage, esc, finePointer, link, notify } from "./ui";
 
 interface PlaySlot extends Slot {
   clue: string;
@@ -56,8 +55,7 @@ interface State {
   link: Link | null;
 }
 
-export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps): Promise<void> {
-  mountHeader(header, "today");
+export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   const bookLink = await syncOnBoot(deps);
 
   const param = new URLSearchParams(window.location.search).get("d");
@@ -154,11 +152,6 @@ function watchForNewPuzzle(deps: AppDeps, currentDate: string): void {
         checking = false;
       });
   });
-}
-
-/** マウス等の精密ポインタがある端末（≒ PC）。jsdom は matchMedia が無いので false */
-function finePointer(): boolean {
-  return typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 }
 
 interface Placement {
@@ -748,7 +741,7 @@ class PlayView {
       if (!code || errorKey(e) !== "BAD_CODE") throw e;
       clearLink(this.deps.storage);
       this.s.link = null;
-      showToast(BAD_CODE_NOTICE, true);
+      notify(BAD_CODE_NOTICE, { error: true });
       return await call(null);
     }
   }
@@ -757,7 +750,7 @@ class PlayView {
     const s = this.s;
     if (s.solved || this.busy) return;
     if (!s.cells.some((ch) => ch !== BLACK && ch !== EMPTY)) {
-      showToast("まだ何も入力されていません", true);
+      notify("まだ何も入力されていません", { error: true });
       return;
     }
     this.busy = true;
@@ -772,7 +765,7 @@ class PlayView {
       } else {
         this.saveProgress();
         const empty = s.cells.filter((ch) => ch === EMPTY).length;
-        showToast(`正解 ${r.correct} / ${r.total} マス${empty ? `（空欄 ${empty}）` : ""}`);
+        notify(`正解 ${r.correct} / ${r.total} マス${empty ? `（空欄 ${empty}）` : ""}`);
       }
       this.recordResult(r.correct, r.total, r.solved);
       this.refresh();
@@ -780,7 +773,7 @@ class PlayView {
       else if (finePointer()) this.focusHidden();
     } catch (e) {
       const key = errorKey(e);
-      showToast(key === "CHECK_LIMIT" ? "答え合わせの回数が上限に達しました" : errorMessage(e), true);
+      notify(key === "CHECK_LIMIT" ? "答え合わせの回数が上限に達しました" : errorMessage(e), { error: true });
     } finally {
       this.busy = false;
     }
@@ -793,7 +786,7 @@ class PlayView {
     if (s.solved || this.busy || !slot) return;
     const cell = s.cursor;
     if (s.revealed.has(cell)) {
-      showToast("このマスはすでに表示されています");
+      notify("このマスはすでに表示されています");
       return;
     }
     this.busy = true;
@@ -806,9 +799,9 @@ class PlayView {
       this.saveProgress();
       this.refresh();
       if (finePointer()) this.focusHidden();
-      showToast(`${slot.dir === "A" ? "ヨコ" : "タテ"} ${slot.num} の 1 文字を表示しました`);
+      notify(`${slot.dir === "A" ? "ヨコ" : "タテ"} ${slot.num} の 1 文字を表示しました`);
     } catch (e) {
-      showToast(errorMessage(e), true);
+      notify(errorMessage(e), { error: true });
     } finally {
       this.busy = false;
     }
@@ -855,9 +848,9 @@ class PlayView {
     });
     try {
       await navigator.clipboard.writeText(text);
-      showToast("結果をコピーしました");
+      notify("結果をコピーしました");
     } catch {
-      showToast(text);
+      notify(text);
     }
   }
 }

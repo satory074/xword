@@ -1,35 +1,104 @@
 @import "tailwindcss";
 
+/*
+ * 紙と鉛筆のクロスワード。生成り×墨×朱。ダークは墨の地に生成りの文字。
+ * 文字は地に対して 4.5:1 以上、黒マスと白マスは 3:1 以上（値の組み合わせは計算で確かめてある。変えたら測り直す）。
+ * 色は必ずトークン経由で使う（直書きするとダークで反転しない）。
+ */
 :root {
-  /* 紙と鉛筆のクロスワード。生成り×墨×朱 */
+  color-scheme: light dark;
+
   --bg: #f7f3ea;
   --surface: #fffdf8;
   --surface-2: #efe9dc;
-  --border: #d9d1c0;
+  --border: #d9d1c0; /* 飾りの区切り線 */
+  --border-strong: #8a8273; /* 入力欄などの枠（3:1 以上） */
   --ink: #1d1b17;
-  --ink-soft: #6b655a;
-  --accent: #d9482b; /* 朱: 選択語・強調 */
+  --ink-soft: #665f53;
+  --accent: #d9482b; /* 朱: 塗り・ロゴ */
+  --accent-ink: #a8361b; /* 朱の文字・主ボタンの地・フォーカス輪郭 */
+  --on-accent: #ffffff;
   --accent-soft: #fbe3dc;
-  --ok: #2f8f5b;
-  --ok-soft: #dff3e6;
-  --wrong: #c62828;
-  --wrong-soft: #ffd9d6;
+  --cross-soft: #f1ebdf;
+  --ok: #22764a;
+
+  /* 盤面 */
+  --cell-bg: #fffdf8;
+  --cell-ink: #1d1b17;
+  --cell-soft: #665f53; /* 変換中の仮表示 */
+  --cell-num: #665f53;
+  --block: #1d1b17;
+  --grid-line: #1d1b17;
+  --word-bg: #fbe3dc;
   --cursor: #ffd166;
+  --cursor-ink: #1d1b17;
+  --wrong-bg: #ffdcd8;
+  --wrong-ink: #b3261e;
+  --ok-bg: #dff3e6;
+
+  --toast-bg: #1d1b17;
+  --toast-ink: #f7f3ea;
+  --toast-error-bg: #b3261e;
+
   --r-md: 12px;
   --r-sm: 8px;
-  --shadow-card: 0 1px 4px rgba(40, 30, 10, 0.12);
+  --shadow-card: 0 1px 4px rgb(40 30 10 / 0.12);
+  /* 操作できるものの最小サイズ（WCAG 2.5.8 は 24px、タッチは 44px） */
+  --target: 24px;
   --cell: min(46px, calc((100vw - 2.5rem) / 7));
+}
+@media (pointer: coarse) {
+  :root {
+    --target: 44px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #191714;
+    --surface: #24211d;
+    --surface-2: #2f2b26;
+    --border: #463f36;
+    --border-strong: #8c8374;
+    --ink: #efe8da;
+    --ink-soft: #b3aa9a;
+    --accent: #e2603f;
+    --accent-ink: #f28b6e;
+    --on-accent: #191714;
+    --accent-soft: #4b2c22;
+    --cross-soft: #2c2823;
+    --ok: #6cc995;
+
+    /* 白マスは灰にして黒マス（真っ黒）と 3:1 を保つ */
+    --cell-bg: #635c51;
+    --cell-ink: #fbf5e8;
+    --cell-soft: #e2dbcb;
+    --cell-num: #ece5d6;
+    --block: #000000;
+    --grid-line: #141210;
+    --word-bg: #86503f;
+    --cursor: #e6b54a;
+    --cursor-ink: #191714;
+    --wrong-bg: #7d2f2b;
+    --wrong-ink: #ffd6d0;
+    --ok-bg: #33573f;
+
+    --toast-bg: #efe8da;
+    --toast-ink: #191714;
+    --toast-error-bg: #ff8f84;
+
+    --shadow-card: 0 1px 4px rgb(0 0 0 / 0.5);
+  }
 }
 
 html {
   background: var(--bg);
   color: var(--ink);
-  color-scheme: light;
 }
 body {
   font-family:
     "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", Meiryo, system-ui, sans-serif;
   line-height: 1.6;
+  background: var(--bg);
   -webkit-tap-highlight-color: transparent;
 }
 .tnum {
@@ -38,35 +107,56 @@ body {
 .wrap {
   max-width: 920px;
   margin: 0 auto;
-  padding: 1rem 1rem 3rem;
+  padding: 1rem max(1rem, env(safe-area-inset-right, 0px)) 3rem max(1rem, env(safe-area-inset-left, 0px));
 }
 h1 {
   font-size: 1.25rem;
   font-weight: 800;
   margin: 0.25rem 0 0.75rem;
+  text-wrap: balance;
 }
 h2 {
   font-size: 1rem;
   font-weight: 700;
   margin: 1rem 0 0.4rem;
+  text-wrap: balance;
+}
+p,
+li {
+  text-wrap: pretty;
 }
 a {
-  color: var(--accent);
+  color: var(--accent-ink);
+}
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+:where(button, input:not([type="checkbox"], [type="radio"]), select, .header-nav a) {
+  min-block-size: var(--target);
+}
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
 }
 
-/* ---- ヘッダー ---- */
+/* ---- ヘッダー（sticky にしない: スマホで OS キーボードが出たときに縦幅を食わない） ---- */
 .site-header {
   border-bottom: 1px solid var(--border);
-  background: rgba(247, 243, 234, 0.94);
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  backdrop-filter: blur(6px);
+  background: var(--bg);
+  padding-top: env(safe-area-inset-top, 0px);
 }
 .header-inner {
   max-width: 920px;
   margin: 0 auto;
-  padding: 0.5rem 1rem;
+  padding: 0.25rem max(1rem, env(safe-area-inset-right, 0px)) 0.25rem max(1rem, env(safe-area-inset-left, 0px));
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -84,22 +174,28 @@ a {
 }
 .header-nav {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.15rem;
   flex: 1;
-  overflow-x: auto;
 }
 .header-nav a {
+  display: inline-flex;
+  align-items: center;
   color: var(--ink-soft);
   text-decoration: none;
   font-size: 0.88rem;
-  padding: 0.3rem 0.55rem;
+  padding: 0.2rem 0.6rem;
   border-radius: var(--r-sm);
   white-space: nowrap;
 }
-.header-nav a:hover,
-.header-nav a.is-active {
+.header-nav a:hover {
   background: var(--surface-2);
   color: var(--ink);
+}
+.header-nav a[aria-current="page"] {
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 700;
 }
 
 /* ---- 汎用 ---- */
@@ -117,65 +213,92 @@ a {
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--ink);
   border-radius: var(--r-sm);
-  padding: 0.5rem 0.9rem;
+  padding: 0.45rem 0.9rem;
   font-size: 0.92rem;
   cursor: pointer;
   text-decoration: none;
-  transition: filter 0.12s;
+  transition: background-color 0.12s;
 }
 .btn:hover {
-  filter: brightness(0.97);
+  background: var(--surface-2);
 }
 .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 .btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--on-accent);
   font-weight: 700;
+}
+.btn-primary:hover {
+  background: var(--accent-ink);
+  filter: brightness(1.08);
 }
 .btn-sm {
   padding: 0.3rem 0.65rem;
-  font-size: 0.82rem;
+  font-size: 0.85rem;
 }
 .btn-ghost {
   background: transparent;
+  border-color: transparent;
+}
+.btn-danger {
+  color: var(--wrong-ink);
+  border-color: var(--wrong-ink);
 }
 .muted {
   color: var(--ink-soft);
   font-size: 0.85rem;
 }
 .error-panel {
-  border: 1px solid var(--wrong);
+  border: 1px solid var(--wrong-ink);
   border-radius: var(--r-md);
   padding: 1rem;
-  color: var(--wrong);
+  color: var(--wrong-ink);
   white-space: pre-wrap;
   font-size: 0.9rem;
 }
-.toast {
+
+/* ---- 通知（ui.ts の notify）---- */
+.toasts {
   position: fixed;
-  bottom: 1.25rem;
   left: 50%;
+  bottom: max(1.25rem, env(safe-area-inset-bottom, 0px));
   transform: translateX(-50%);
-  background: var(--ink);
-  color: #fff;
-  border-radius: var(--r-md);
-  padding: 0.7rem 1.1rem;
-  box-shadow: var(--shadow-card);
   z-index: 50;
+  display: grid;
+  gap: 0.5rem;
+  width: max-content;
+  max-width: min(90vw, 32rem);
+}
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  background: var(--toast-bg);
+  color: var(--toast-ink);
+  border-radius: var(--r-md);
+  padding: 0.6rem 0.6rem 0.6rem 1.1rem;
+  box-shadow: var(--shadow-card);
   font-size: 0.92rem;
-  max-width: 90vw;
   white-space: pre-wrap;
 }
 .toast.toast-error {
-  background: var(--wrong);
+  background: var(--toast-error-bg);
+  color: var(--toast-ink);
+}
+.toast-close {
+  min-inline-size: var(--target);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
 }
 .new-puzzle-banner {
   background: var(--accent-soft);
@@ -212,7 +335,7 @@ a {
   }
   .play-left {
     position: sticky;
-    top: 3.5rem;
+    top: 1rem;
   }
 }
 /* 盤面と隠し input の親。隠し input をカーソルのマスに重ねるための基準（.xw-grid 自体は position を持たせない） */
@@ -226,14 +349,15 @@ a {
   grid-template-columns: repeat(7, var(--cell));
   grid-template-rows: repeat(7, var(--cell));
   gap: 0;
-  border: 2px solid var(--ink);
-  background: var(--ink);
+  border: 2px solid var(--grid-line);
+  background: var(--grid-line);
   user-select: none;
 }
 .xw-cell {
   position: relative;
-  background: var(--surface);
-  border: 1px solid var(--ink);
+  background: var(--cell-bg);
+  color: var(--cell-ink);
+  border: 1px solid var(--grid-line);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -242,37 +366,54 @@ a {
   cursor: pointer;
 }
 .xw-cell.is-black {
-  background: var(--ink);
+  background: var(--block);
   cursor: default;
 }
 .xw-cell.is-word {
-  background: var(--accent-soft);
+  background: var(--word-bg);
 }
+.xw-cell.is-solved {
+  background: var(--ok-bg);
+}
+.xw-cell.is-wrong {
+  background: var(--wrong-bg);
+}
+.xw-cell.is-wrong .xw-ch {
+  color: var(--wrong-ink);
+  text-decoration: line-through;
+}
+/* カーソル: 色（黄）に加えて墨の内枠。色だけで区別しない */
 .xw-cell.is-cursor {
   background: var(--cursor);
+  color: var(--cursor-ink);
+  box-shadow: inset 0 0 0 2px var(--cursor-ink);
+}
+.xw-cell.is-cursor .xw-num {
+  color: var(--cursor-ink);
 }
 /* 矢印キーで語の外へ出たマス（まだ語を選んでいない）。Enter で選ぶ */
 .xw-cell.is-pointing {
-  outline: 2px dashed var(--accent);
+  box-shadow: none;
+  outline: 2px dashed var(--cursor-ink);
   outline-offset: -4px;
 }
-.xw-cell.is-wrong .xw-ch {
-  color: var(--wrong);
-  text-decoration: line-through;
-}
-.xw-cell.is-wrong {
-  background: var(--wrong-soft);
-}
-.xw-cell.is-revealed .xw-ch {
-  color: var(--ink-soft);
-}
-.xw-cell.is-solved {
-  background: var(--ok-soft);
+/* ヒントで開いた文字: 右上の三角（色の違いだけに頼らない） */
+.xw-cell.is-revealed::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-style: solid;
+  border-width: 0 calc(var(--cell) * 0.22) calc(var(--cell) * 0.22) 0;
+  border-color: transparent var(--accent) transparent transparent;
 }
 /* IME 変換中・未確定ローマ字の仮表示 */
 .xw-cell.is-preview .xw-ch {
-  color: var(--ink-soft);
+  color: var(--cell-soft);
   font-weight: 500;
+}
+.xw-cell.is-cursor.is-preview .xw-ch {
+  color: var(--cursor-ink);
 }
 .xw-num {
   position: absolute;
@@ -280,7 +421,7 @@ a {
   left: 3px;
   font-size: calc(var(--cell) * 0.24);
   font-weight: 600;
-  color: var(--ink-soft);
+  color: var(--cell-num);
   line-height: 1;
 }
 .current-clue {
@@ -294,7 +435,7 @@ a {
 }
 .clue-dir {
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-ink);
   margin-right: 0.3rem;
 }
 .clue-len {
@@ -310,6 +451,7 @@ a {
   top: 0;
   width: var(--cell);
   height: var(--cell);
+  min-block-size: 0;
   opacity: 0;
   font-size: 16px;
   color: transparent;
@@ -346,7 +488,7 @@ a {
   padding: 0 0.25rem;
 }
 .kb-key {
-  height: 2.4rem;
+  min-block-size: max(2.4rem, var(--target));
   border: 1px solid var(--border);
   border-radius: 6px;
   background: var(--surface);
@@ -501,15 +643,11 @@ a {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   font-size: 1rem; /* 16px 未満だと iOS がフォーカス時に拡大する */
   text-transform: uppercase;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
   padding: 0.5rem 0.6rem;
-}
-.btn-danger {
-  color: var(--wrong);
-  border-color: var(--wrong);
 }
 
 /* ---- フッター ---- */

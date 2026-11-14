@@ -4,14 +4,13 @@ import type { AppDeps } from "../lib/types";
 import { realApi } from "./api";
 import { errorMessage, localKV, renderErrorPanel } from "./ui";
 
-export type BootFn = (root: HTMLElement, header: HTMLElement, deps: AppDeps) => void | Promise<void>;
+export type BootFn = (root: HTMLElement, deps: AppDeps) => void | Promise<void>;
 
 export function start(boot: BootFn): void {
   const root = document.getElementById("app")!;
-  const header = document.getElementById("site-header")!;
   try {
     const deps: AppDeps = { api: realApi(), storage: localKV(), now: () => Date.now() };
-    void Promise.resolve(boot(root, header, deps)).catch((e) => {
+    void Promise.resolve(boot(root, deps)).catch((e) => {
       renderErrorPanel(root, errorMessage(e));
     });
   } catch (e) {
