@@ -37,7 +37,7 @@ npm run push                              # 未来日の問題を Supabase に�
 ```
 src/lib/    純 TS（DOM・supabase 依存なし）: kana（正規化）/ romaji（ローマ字→カナ）/ grid（盤面・採点）/ bank（語彙索引）/ rng / date（JST）
             storage（端末保存・記録の優劣）/ stats（連続日数）/ share / errors / types（Api I/F = 境界）
-src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ header / ui
+src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ ui（通知・確認ダイアログ・dialog/popover の代替）
             puzzle（盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ sync（引き継ぎコードの発行・入力・同期）/ archive / mypage
 src/pages/  index（今日 / ?d=YYYY-MM-DD）/ archive / mypage
 scripts/    gen.ts（生成 CLI）/ gen/{fill,lint,level,history,generate,preview,bankio}.ts / push.ts / stress.ts / bankstats.ts / wiki.ts
@@ -50,7 +50,7 @@ supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガ�
 
 ### 入力（PC のキーボード・スマホの OS キーボード・50 音パネル）
 
-盤面の文字は **端末のキーボードで打つ**のが既定（`puzzle.ts` の隠し `<input>` が受ける）。PC は日本語 IME でも IME オフのローマ字でもよく、スマホはマスをタップすると OS のキーボードが出る。操作列の「50音パネル」で画面内の 50 音キーボードに切り替えられる（端末ごとに `xword:kb` に保存。50 音パネル中は `inputmode="none"` で OS キーボードを出さない）。
+盤面の文字は **端末のキーボードで打つ**のが既定（`puzzle.ts` の隠し `<input>` が受ける）。PC は日本語 IME でも IME オフのローマ字でもよく、スマホはマスをタップすると OS のキーボードが出る。操作列の「50音パネル」か ⋯ メニューで画面内の 50 音キーボードに切り替えられる（端末ごとに `xword:kb` に保存。50 音パネル中は `inputmode="none"` で OS キーボードを出さない）。
 
 - IME で語をまとめて確定すると、カーソルから語に沿って順に入る。変換中の文字はマスに薄く仮表示され、盤面には書かれない。語の末尾で打ち切る（余りは捨てる）。ヒントで開いたマスは 1 文字消費して通過する。
 - 隠し input の `value` が唯一の真実で、読んだら必ず空にする。`input` と `compositionend` の発火順はブラウザで違う（Chrome: input→compositionend、Firefox/Safari: 逆）が、後から来た方は空を読んで何もしないので、欠けも重複も起きない。
@@ -59,7 +59,22 @@ supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガ�
 - IME オフのローマ字は `src/lib/romaji.ts` で変換（Google IME 準拠。ヘボン・訓令の両方、`nn`・`n'`・n+子音 → ン、`kk` → ツ）。未確定の綴りはカーソルのマスに薄く表示し、Backspace で 1 字戻る。語末の `n` はカーソル移動・タップ・Enter で ン に確定。
 - キー: Backspace / Delete 削除、Tab / Shift+Tab で次・前のカギ。画面の ◀ ▶ は語の中を前後に動く。
 - 50 音パネルの ゛゜は **直前に打った文字**に付く（打った直後はカーソルが次のマスに進んでいるため）。
-- マス・キー・カギ・ボタンの `pointerdown` を `preventDefault` して隠し input からフォーカスを奪わない（スマホでタップのたびに OS キーボードが閉じるのを防ぐ）。隠し input はカーソルのマスに重ねてあり、PC の IME 候補窓がマスの横に出る。
+- マス・キー・カギ・ボタンの `pointerdown` を `preventDefault` して隠し input からフォーカスを奪わない（スマホでタップのたびに OS キーボードが閉じるのを防ぐ）。隠し input はカーソルのマスに重ねてあり（CSS が `--r`/`--c` × `--cell` で置く）、PC の IME 候補窓がマスの横に出る。
+- 隠し input は `tabindex="-1"`（Tab は語の移動に使うので、Tab 順に入れると出られない）。**Esc で盤面から出て**カギ欄のボタンへ移り、そこから Tab でボタン・カギ一覧・メニューへ行ける。盤面へはカギ欄・カギ一覧のボタン（Enter）かマスのクリックで戻る。
+
+### 画面の配置（`puzzle.ts`・`globals.css`）
+
+- **カギ欄（‹ 本文 ›）は盤面の上**。スマホで OS キーボードが開いて画面の下側を覆っても、今のカギと盤面は見える。本文を押すと縦横の切り替え、‹ › で前後のカギ。
+- マスの大きさ `--cell` は「幅（`.play` をコンテナにした `100cqi`）」と「見えている高さ（`--cell-h`）」の小さい方（28〜60px）。`--cell-h` は `fitBoard` が書く: 隠し input にフォーカスがありピンチズームしていない間は `visualViewport.height`、それ以外は `innerHeight` から、カギ欄と操作列（50 音モードではボタン列も）を引いて 7 で割る。OS キーボードが開いたら（visualViewport が 120px 以上縮んだら）少し待って盤面を上端に寄せる（iOS は自分でもスクロールするので、その後に）。
+- 端末キーボードモードでも、スマホでは操作列（◀ ヨコ/タテ ▶ ⌫）を出す（Android の Gboard は空の input の Backspace を届けないことがある）。PC（`pointer: fine`）では CSS で隠すだけで DOM には残す。
+- PC（`.play` が 48rem 以上）は盤面とカギ一覧の 2 カラム。一覧は自分でスクロールし、選択中の行は一覧の中だけ動かして見せる（ページは動かさない）。交差するカギも淡く示す。
+- 答え合わせの結果・ヒントの知らせは盤面下の**状態行**に出し、次に書き込むまで残す（トーストだけに出る情報を作らない）。全部埋まったら「答え合わせ」を強調するが、自動では判定しない。
+- ⋯ メニュー（`popover`。無い環境は `hidden` で代用）: 入力方法・タイマーを隠す（`xword:timer`）・遊び方・入力を消す（確認ダイアログを通す）。タイマーを押すと一時停止（盤面とカギを `inert` にして隠し、書き込みも止める）。
+- 初めての端末だけ盤面の上に案内カードを出す（`xword:intro`。開いた瞬間のモーダルは出さない）。
+- 完成したら操作の場所を結果パネルに置き換え、見出しへフォーカス。次の問題（JST 0 時）までの残り時間と共有（スマホは共有シート、PC はコピー、失敗したら選択できる欄）。
+- 配色はトークン（`globals.css` の `:root`）経由だけ。ダークは `prefers-color-scheme: dark` で上書き。文字は 4.5:1、黒マスと白マスは 3:1 以上（値を変えたら測り直す）。状態は色だけで区別しない（カーソルは内枠、誤りは取り消し線、ヒントは右上の三角）。
+- 確認ダイアログ（`ui.ts` の `confirmAction`）は body 直下に 1 つ。jsdom には `showModal`/popover が無いので、`openDialog`/`togglePopover` は属性の切り替えで代用する。
+- 過去の問題の在庫警告は `xword:admin=1` を入れた端末だけに出る。
 
 ### 作問ルール（生成器が強制するもの）
 

@@ -33,6 +33,11 @@ npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数
 - `gen --force` で作り直すとき、開始日以降の旧 `out/*.json` は履歴に数えない（数えると直近の語が全部クールダウンに入る）。`schedule()` も未来日は数えない。`ALGO_VERSION` を上げると同じ日付でも別の問題になる（現在 3）
 - **入力は隠し `<input>` が受ける**（`puzzle.ts`）。`value` が唯一の真実で、`consumeHidden` は読んだら必ず空にする（`input`／`compositionend` の発火順がブラウザで違っても欠けず重複しない）。変換中の判定は **InputEvent の** `isComposing`（要素には無い）＋ `composing` フラグ。隠し input は `.xw-grid` の**兄弟**に置く（`renderGrid` が innerHTML を差し替えるので子に入れると消える）。`pointerdown` の `preventDefault` でフォーカスを守る。矢印は盤面を 2D に動き（`moveFree`）、語の外に出ると `selected=false`（語の色なし・点線枠）。Enter は未選択なら選ぶ、選択中なら縦横切替（`onKey toggleDir` が両方を担う）。IME 確定の Enter は `isComposing`・229・`compositionend` 後 100ms（`composedAt`）で捨てる。答え合わせは Ctrl/⌘+Enter のみ
 - **入力モード**は `xword:kb`（`device`＝端末のキーボード（既定）/ `screen`＝50 音パネル）。`inputmode` の切替はクリック内で blur→focus しないと iOS が反映しない。ローマ字は `src/lib/romaji.ts`（バッファの `"N"` は nn の 2 つ目）。゛゜は `lastTyped`（直前に書いたマス）に掛ける
+- **画面の配置**（README「画面の配置」）: カギ欄は盤面の**上**（OS キーボードが下を覆ってもカギが見える）。マスの大きさは `.play` をコンテナにした `100cqi` と `fitBoard` が書く `--cell-h`（フォーカス中・非ズームなら `visualViewport.height`）の小さい方。`.board` 自身はコンテナにしない（auto の列で幅 0 になる）。隠し input の位置は CSS が `--r`/`--c` から計算する（px を直書きしない）。49 マスは `buildGrid` で 1 回だけ作り、`renderGrid` は差分だけ（黒マスに `data-cell` を付けない。domtest が数える）
+- 隠し input は `tabindex="-1"`。Esc で盤面から出る（Tab は語の移動に取られるため）。操作列は端末モードでも DOM に残す（domtest ⑤ が ゛ と入力方法の切替を押す。PC では CSS で隠す）
+- 答え合わせの結果は状態行（`statusMsg`。盤面へ書くと null に戻る）。トーストだけに出る情報を作らない。通知は `ui.ts` の `notify`（見た目）/ `announce`（読み上げ。#xw-live）。「入力を消す」・マイページの作り直し／連携解除／削除は確認ダイアログを通す（domtest ⑤⑧）
+- `<dialog>`・popover は jsdom 29 に無い。`openDialog`/`closeDialog`/`togglePopover`（ui.ts）が属性の切り替えで代用する。Tailwind の初期化が `margin: 0` にするので `.dialog` に `margin: auto` が要る
+- 配色はトークン経由だけ（直書きするとダークで反転しない）。ダークは白マスを灰にして黒マスと 3:1。値を変えたらコントラストを測り直す
 - **ヒントは 1 マス 1 文字**（`reveal_cell`）。`solves.reveals` は 003 以降「文字数」（002 までの行は語数）。旧 `reveal_slot` はキャッシュされた旧クライアント用に残し、`004_drop_reveal_slot.sql` で削除する
 - Supabase 無料枠は 1 週間無アクセスで停止 → `.github/workflows/keepalive.yml` が毎日 RPC を叩く
 - **引き継ぎコードは鍵**（16 文字 Crockford base32 = 80 bit）。DB には `sha256` だけを置き、平文を保存する列を作らない。生成も正規化（O→0、I/L→1、区切り除去）も**サーバーだけ**で行い、TS 側に鏡像を作らない（`sync_results` が正規化済みのコードを返し、端末はそれを `xword:link:v1` に保存）。共有テキストやログにコードを混ぜない

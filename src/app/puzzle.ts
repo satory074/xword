@@ -247,7 +247,7 @@ class PlayView {
             <button type="button" class="timer-btn tnum" data-action="pause" aria-label="タイマーを一時停止">
               <span class="timer" data-role="timer">${fmtDuration(s.elapsedSec)}</span><span class="timer-icon" aria-hidden="true">⏸</span>
             </button>
-            <button type="button" class="menu-btn" data-action="menu" aria-label="その他の操作" aria-haspopup="true" aria-expanded="false" aria-controls="xw-menu">⋯</button>
+            <button type="button" class="menu-btn" data-action="menu" aria-label="その他の操作" ${supportsPopover() ? `popovertarget="xw-menu"` : `aria-expanded="false" aria-controls="xw-menu"`}>⋯</button>
             <div class="menu" id="xw-menu" data-role="menu" ${supportsPopover() ? "popover" : "hidden"}></div>
           </div>
         </div>
@@ -296,6 +296,10 @@ class PlayView {
       ${dialogsHtml()}`;
     this.hidden = this.root.querySelector<HTMLInputElement>('[data-role="hidden"]')!;
     this.renderMenu();
+    // popover が使える環境では開閉はブラウザ（popovertarget）に任せる（外側クリックで閉じる・⋯ の再クリックで閉じる）。こちらは位置だけ合わせる
+    this.root.querySelector('[data-role="menu"]')?.addEventListener("beforetoggle", (ev) => {
+      if ((ev as Event & { newState?: string }).newState === "open") this.positionMenu();
+    });
     this.applyTimerVisibility();
     this.buildGrid();
     this.bind();
@@ -339,6 +343,17 @@ class PlayView {
       <button type="button" class="menu-item menu-danger" data-action="clear"${this.s.solved ? " disabled" : ""}>入力を消す…</button>`;
   }
 
+  /** ⋯ ボタンの真下・右揃えに出す（popover は既定だと画面中央に出る） */
+  private positionMenu(): void {
+    const menu = this.root.querySelector<HTMLElement>('[data-role="menu"]');
+    const btn = this.root.querySelector<HTMLElement>('[data-action="menu"]');
+    if (!menu || !btn) return;
+    const r = btn.getBoundingClientRect();
+    menu.style.top = `${Math.round(r.bottom + 4)}px`;
+    menu.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
+  }
+
+  /** メニューの開閉。popover が使える環境では開くのは popovertarget に任せ、ここでは閉じるだけ */
   private toggleMenu(force?: boolean, fromKeyboard = false): void {
     const menu = this.root.querySelector<HTMLElement>('[data-role="menu"]');
     const btn = this.root.querySelector<HTMLElement>('[data-action="menu"]');
@@ -346,14 +361,9 @@ class PlayView {
     const isOpen = supportsPopover() ? menu.matches(":popover-open") : !menu.hidden;
     const open = force ?? !isOpen;
     if (open === isOpen) return;
-    if (open) {
-      // ⋯ ボタンの真下・右揃えに出す（popover は既定だと画面中央に出る）
-      const r = btn.getBoundingClientRect();
-      menu.style.top = `${Math.round(r.bottom + 4)}px`;
-      menu.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
-    }
+    if (open) this.positionMenu();
     togglePopover(menu, open);
-    btn.setAttribute("aria-expanded", String(open));
+    if (!supportsPopover()) btn.setAttribute("aria-expanded", String(open));
     // キーボードで開いたら最初の項目へ（タップで開いたときは OS キーボードを閉じないよう動かさない）
     if (open && fromKeyboard) menu.querySelector<HTMLElement>(".menu-item")?.focus();
   }
@@ -695,7 +705,7 @@ class PlayView {
       }
       // ⋯ メニューの項目を押したら閉じる
       if (btn?.closest('[data-role="menu"]')) this.toggleMenu(false);
-      if (action === "menu") this.toggleMenu(undefined, (ev as MouseEvent).detail === 0);
+      if (action === "menu" && !supportsPopover()) this.toggleMenu(undefined, (ev as MouseEvent).detail === 0);
       if (action === "pause") this.togglePause();
       if (action === "toggle-timer") {
         this.deps.storage.set(TIMER_KEY, this.deps.storage.get(TIMER_KEY) === "hidden" ? "shown" : "hidden");
