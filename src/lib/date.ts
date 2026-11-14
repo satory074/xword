@@ -42,3 +42,16 @@ export function fmtDuration(sec: number): string {
   const s = sec % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
+
+/** 次の JST 0:00（＝次の問題が出る時刻）までのミリ秒 */
+export function msUntilNextJstMidnight(epochMs: number): number {
+  return keyToEpoch(addDays(jstDateKey(epochMs), 1)) - epochMs;
+}
+
+/** 残り時間の表示（'5 時間 12 分' / '12 分' / '1 分未満'） */
+export function fmtRemaining(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return "1 分未満";
+  const h = Math.floor(min / 60);
+  return h > 0 ? `${h} 時間 ${min % 60} 分` : `${min} 分`;
+}

@@ -1,6 +1,6 @@
 // 盤面ページ（今日 / ?d=YYYY-MM-DD）。盤面・カギ・入力・答え合わせ・ヒント・完了表示。
 // 解答はサーバーにしかない。答え合わせは api.checkGrid、ヒントは api.revealCell（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。
-import { fmtDateJa, fmtDuration, isDateKey } from "../lib/date";
+import { fmtDateJa, fmtDuration, fmtRemaining, isDateKey, msUntilNextJstMidnight } from "../lib/date";
 import { errorKey } from "../lib/errors";
 import { BLACK, CELLS, cellIndex, deriveSlots, EMPTY, SIZE, type Dir, type Slot } from "../lib/grid";
 import { isGridKana } from "../lib/kana";
@@ -29,7 +29,7 @@ import {
   type KeyAction,
 } from "./keyboard";
 import { BAD_CODE_NOTICE, syncOnBoot } from "./sync";
-import { announce, BASE, errorMessage, esc, finePointer, link, notify } from "./ui";
+import { announce, BASE, closeDialog, errorMessage, esc, finePointer, link, notify, openDialog, supportsPopover, togglePopover } from "./ui";
 
 interface PlaySlot extends Slot {
   clue: string;
@@ -60,7 +60,7 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
 
   const param = new URLSearchParams(window.location.search).get("d");
   const requested = param && isDateKey(param) ? param : null;
-  root.innerHTML = `<p class="muted">読み込み中…</p>`;
+  root.innerHTML = skeletonHtml();
   const res = await deps.api.getPuzzle(requested);
   if (!res.puzzle) {
     root.innerHTML = `<div class="card pad"><p>${esc(fmtDateJa(res.date))}の問題は${requested ? "ありません" : "準備中です"}。</p>
@@ -71,6 +71,17 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   const view = new PlayView(root, state, deps);
   view.render();
   if (state.isToday) watchForNewPuzzle(deps, state.date);
+}
+
+/** 読み込み中: 盤面と同じ大きさの骨組みを先に出す（読み込み後にレイアウトがずれない） */
+function skeletonHtml(): string {
+  return `<div class="play is-loading" aria-busy="true">
+    <div class="play-bar"><p class="play-title muted">読み込み中…</p></div>
+    <div class="play-main"><div class="board">
+      <div class="clue-bar"></div>
+      <div class="xw-grid-wrap"><div class="xw-grid" aria-hidden="true">${'<div class="xw-cell"></div>'.repeat(CELLS)}</div></div>
+    </div></div>
+  </div>`;
 }
 
 function initState(date: string, isToday: boolean, puzzle: PublicPuzzle, bookLink: Link | null, deps: AppDeps): State {
@@ -140,11 +151,11 @@ function watchForNewPuzzle(deps: AppDeps, currentDate: string): void {
     deps.api
       .getPuzzle(null)
       .then((r) => {
-        if (r.date !== currentDate && r.puzzle && !document.querySelector(".new-puzzle-banner")) {
-          const b = document.createElement("div");
-          b.className = "new-puzzle-banner";
-          b.innerHTML = `新しい問題（${esc(fmtDateJa(r.date))}）があります。<a href="${link("")}">開く</a>`;
-          document.getElementById("app")?.prepend(b);
+        // 表示中の内容の上に差し込まない（読んでいる位置がずれる）。上部バーのリンクを出して知らせるだけ
+        const a = document.querySelector<HTMLElement>('[data-role="new-puzzle"]');
+        if (r.date !== currentDate && r.puzzle && a?.hidden) {
+          a.hidden = false;
+          notify(`新しい問題（${fmtDateJa(r.date)}）が出ました`);
         }
       })
       .catch(() => undefined)
@@ -210,6 +221,9 @@ class PlayView {
   private statusMsg: string | null = null;
   /** 直前の visualViewport の高さ（OS キーボードが開いたことの検出用） */
   private lastViewportH = 0;
+  /** 一時停止中（盤面とカギを隠し、入力も受け付けない） */
+  private paused = false;
+  private countdown: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private root: HTMLElement,
@@ -228,9 +242,17 @@ class PlayView {
       <div class="play" data-role="play">
         <div class="play-bar">
           <h1 class="play-title">${esc(fmtDateJa(s.date))}の問題</h1>
-          <div class="play-meta"><span class="timer tnum" data-role="timer">${fmtDuration(s.elapsedSec)}</span></div>
+          <div class="play-meta">
+            <a class="new-puzzle-link" data-role="new-puzzle" href="${link("")}" hidden>新しい問題 →</a>
+            <button type="button" class="timer-btn tnum" data-action="pause" aria-label="タイマーを一時停止">
+              <span class="timer" data-role="timer">${fmtDuration(s.elapsedSec)}</span><span class="timer-icon" aria-hidden="true">⏸</span>
+            </button>
+            <button type="button" class="menu-btn" data-action="menu" aria-label="その他の操作" aria-haspopup="true" aria-expanded="false" aria-controls="xw-menu">⋯</button>
+            <div class="menu" id="xw-menu" data-role="menu" ${supportsPopover() ? "popover" : "hidden"}></div>
+          </div>
         </div>
-        <div class="play-main">
+        ${this.introHtml()}
+        <div class="play-main" data-role="play-main">
           <div class="board" data-role="board">
             <div class="clue-bar" data-role="clue-bar">
               <button type="button" class="clue-nav" data-action="prev-clue" aria-label="前のカギ">‹</button>
@@ -248,7 +270,6 @@ class PlayView {
               <div class="tool-buttons">
                 <button type="button" class="btn" data-action="reveal" aria-describedby="xw-hint-note">ヒント（1文字）</button>
                 <button type="button" class="btn btn-primary" data-action="check">答え合わせ</button>
-                <button type="button" class="btn btn-ghost" data-action="clear">入力を消す</button>
               </div>
               <span id="xw-hint-note" class="visually-hidden">開いた文字数は記録と共有文に残ります</span>
             </div>
@@ -266,19 +287,138 @@ class PlayView {
               </div>
             </div>
           </section>
+          <div class="pause-cover" data-role="pause-cover" hidden>
+            <p>一時停止中</p>
+            <button type="button" class="btn btn-primary" data-action="pause">再開する</button>
+          </div>
         </div>
-      </div>`;
+      </div>
+      ${dialogsHtml()}`;
     this.hidden = this.root.querySelector<HTMLInputElement>('[data-role="hidden"]')!;
+    this.renderMenu();
+    this.applyTimerVisibility();
     this.buildGrid();
     this.bind();
     this.refresh();
     this.fitBoard();
-    if (s.solved) this.renderSolved();
+    if (s.solved) this.renderSolved(false);
     else {
       this.startTimer();
       // PC はすぐ打てるように。スマホは勝手に OS キーボードを出さない（マスのタップで出す）
       if (finePointer()) this.focusHidden();
     }
+  }
+
+  /** 初めて来たときだけ盤面の上に出す案内（開いた瞬間にモーダルは出さない）。閉じるか遊び方を開いたら二度と出さない */
+  private introHtml(): string {
+    if (this.s.solved || this.deps.storage.get(INTRO_KEY) === "done") return "";
+    return `<aside class="intro card" data-role="intro" aria-label="はじめての方へ">
+      <p><b>はじめての方へ</b>　カギの答えをカタカナで埋める 7×7 のクロスワードです。小さい「ッ・ャ・ュ・ョ」は大きく（チョコ → チヨコ）、「ー」も 1 マスに入れます。</p>
+      <div class="intro-actions">
+        <button type="button" class="btn btn-sm" data-action="help">遊び方を見る</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-action="intro-close">閉じる</button>
+      </div>
+    </aside>`;
+  }
+
+  private closeIntro(): void {
+    this.deps.storage.set(INTRO_KEY, "done");
+    this.root.querySelector('[data-role="intro"]')?.remove();
+    this.fitBoard();
+  }
+
+  /** ⋯ メニューの中身（入力方法・タイマー表示の文言が状態で変わる） */
+  private renderMenu(): void {
+    const menu = this.root.querySelector<HTMLElement>('[data-role="menu"]');
+    if (!menu) return;
+    const timerHidden = this.deps.storage.get(TIMER_KEY) === "hidden";
+    menu.innerHTML = `
+      <button type="button" class="menu-item" data-action="kb-mode" data-mode="${this.kbMode === "device" ? "screen" : "device"}">${this.kbMode === "device" ? "50 音パネルで入力する" : "端末のキーボードで入力する"}</button>
+      <button type="button" class="menu-item" data-action="toggle-timer">${timerHidden ? "タイマーを表示する" : "タイマーを隠す"}</button>
+      <button type="button" class="menu-item" data-action="help">遊び方</button>
+      <button type="button" class="menu-item menu-danger" data-action="clear"${this.s.solved ? " disabled" : ""}>入力を消す…</button>`;
+  }
+
+  private toggleMenu(force?: boolean, fromKeyboard = false): void {
+    const menu = this.root.querySelector<HTMLElement>('[data-role="menu"]');
+    const btn = this.root.querySelector<HTMLElement>('[data-action="menu"]');
+    if (!menu || !btn) return;
+    const isOpen = supportsPopover() ? menu.matches(":popover-open") : !menu.hidden;
+    const open = force ?? !isOpen;
+    if (open === isOpen) return;
+    if (open) {
+      // ⋯ ボタンの真下・右揃えに出す（popover は既定だと画面中央に出る）
+      const r = btn.getBoundingClientRect();
+      menu.style.top = `${Math.round(r.bottom + 4)}px`;
+      menu.style.right = `${Math.max(8, Math.round(window.innerWidth - r.right))}px`;
+    }
+    togglePopover(menu, open);
+    btn.setAttribute("aria-expanded", String(open));
+    // キーボードで開いたら最初の項目へ（タップで開いたときは OS キーボードを閉じないよう動かさない）
+    if (open && fromKeyboard) menu.querySelector<HTMLElement>(".menu-item")?.focus();
+  }
+
+  private applyTimerVisibility(): void {
+    const hide = this.deps.storage.get(TIMER_KEY) === "hidden";
+    this.root.querySelector<HTMLElement>('[data-role="timer"]')?.toggleAttribute("hidden", hide);
+  }
+
+  private dialog(role: string): HTMLDialogElement | null {
+    return this.root.querySelector<HTMLDialogElement>(`[data-role="${role}"]`);
+  }
+
+  private openHelp(): void {
+    if (this.root.querySelector('[data-role="intro"]')) this.closeIntro();
+    const d = this.dialog("help-dialog");
+    if (d) openDialog(d);
+  }
+
+  /** ダイアログを閉じたあと、PC なら盤面に戻る */
+  private closeDialogs(): void {
+    for (const d of this.root.querySelectorAll<HTMLDialogElement>("dialog")) closeDialog(d);
+    if (finePointer() && !this.s.solved && !this.paused) this.focusHidden();
+  }
+
+  // ---- 一時停止 ----
+
+  private togglePause(): void {
+    if (this.s.solved) return;
+    if (this.paused) this.resume();
+    else this.pause();
+  }
+
+  private pause(): void {
+    this.commitComposition();
+    this.flushPendingRomaji();
+    this.paused = true;
+    this.stopTimer();
+    this.saveProgress();
+    this.hidden.blur();
+    this.setPausedUi(true);
+    announce("一時停止しました");
+  }
+
+  private resume(): void {
+    this.paused = false;
+    this.setPausedUi(false);
+    this.startTimer();
+    this.refresh();
+    if (finePointer()) this.focusHidden();
+    else this.root.querySelector<HTMLElement>('[data-action="pause"].timer-btn')?.focus();
+  }
+
+  /** 盤面とカギを隠して触れなくする（inert）。覆いの「再開する」だけ押せる */
+  private setPausedUi(paused: boolean): void {
+    const main = this.root.querySelector<HTMLElement>('[data-role="play-main"]');
+    main?.classList.toggle("is-paused", paused);
+    for (const el of this.root.querySelectorAll<HTMLElement>('[data-role="board"],[data-role="clue-lists"]')) el.toggleAttribute("inert", paused);
+    const cover = this.root.querySelector<HTMLElement>('[data-role="pause-cover"]');
+    if (cover) cover.hidden = !paused;
+    const btn = this.root.querySelector<HTMLElement>(".timer-btn");
+    btn?.setAttribute("aria-label", paused ? "タイマーを再開" : "タイマーを一時停止");
+    const icon = this.root.querySelector<HTMLElement>(".timer-icon");
+    if (icon) icon.textContent = paused ? "▶" : "⏸";
+    if (paused) cover?.querySelector<HTMLElement>("button")?.focus();
   }
 
   private cluesHtml(dir: Dir): string {
@@ -305,7 +445,8 @@ class PlayView {
         continue;
       }
       const num = numAt.get(i);
-      html += `<div class="xw-cell" data-cell="${i}">${num ? `<span class="xw-num">${num}</span>` : ""}<span class="xw-ch"></span></div>`;
+      // --d: 完成時にマスを左上から斜めに順に色づける遅延（行＋列）
+      html += `<div class="xw-cell" data-cell="${i}" style="--d:${Math.floor(i / SIZE) + (i % SIZE)}">${num ? `<span class="xw-num">${num}</span>` : ""}<span class="xw-ch"></span></div>`;
     }
     const grid = this.root.querySelector<HTMLElement>('[data-role="grid"]')!;
     grid.innerHTML = html;
@@ -366,11 +507,11 @@ class PlayView {
       } else btn.removeAttribute("aria-current");
     }
     const bar = this.root.querySelector<HTMLElement>('[data-role="current-clue"]')!;
+    // 読み上げ名は見えている文言そのもの（＋視覚的に隠した補足）。aria-label で置き換えない（WCAG 2.5.3）
     const barHtml = cur
-      ? `<span class="clue-dir">${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}</span> ${esc(cur.clue)} <span class="clue-len">(${cur.len})</span>`
+      ? `<span class="clue-dir">${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}</span> ${esc(cur.clue)} <span class="clue-len">(${cur.len})</span><span class="visually-hidden">。押すとヨコとタテを切り替え</span>`
       : `<span class="muted">Enter（または同じマスをもう一度）でこのマスの語を選ぶ</span>`;
     if (bar.innerHTML !== barHtml) bar.innerHTML = barHtml;
-    bar.setAttribute("aria-label", cur ? `${cur.dir === "A" ? "ヨコ" : "タテ"} ${cur.num}。押すと縦横を切り替え` : "このマスの語を選ぶ");
     this.scrollClueIntoList(active);
 
     // 隠し input の説明（今のカギと何文字目か）。語が変わったときだけ読み上げる
@@ -451,27 +592,65 @@ class PlayView {
     }
   }
 
-  private renderSolved(): void {
+  /**
+   * 完成表示。操作（キー・ボタン）の場所を結果パネルに置き換える（スマホでも画面の外に出ない）。
+   * justSolved: いま解けた（見出しへフォーカスを移し、マスを順に色づける）。読み込み時に完成済みなら false
+   */
+  private renderSolved(justSolved: boolean): void {
     const s = this.s;
     this.stopTimer();
     const stats = computeStats(
       Object.entries(readResults(this.deps.storage)).map(([date, r]) => ({ date, solved: r.solved, reveals: r.reveals })),
       s.date,
     );
+    const share = canNativeShare() ? "結果を共有" : "結果をコピー";
     const box = this.root.querySelector<HTMLElement>('[data-role="result"]')!;
-    box.innerHTML = `<div class="card pad solved-panel">
-      <h2>完成！ 🎉</h2>
-      <p class="tnum">タイム ${fmtDuration(s.elapsedSec)} ／ 答え合わせ ${s.checks} 回${s.reveals ? ` ／ ヒント ${s.reveals} 文字` : ""}</p>
-      <p class="muted">${stats.currentStreak > 1 ? `🔥 ${stats.currentStreak} 日連続` : "明日も挑戦しよう"}${s.link ? "" : "　※マイページの引き継ぎコードで、端末をまたいで記録を残せます"}</p>
+    box.innerHTML = `<section class="card pad solved-panel" aria-labelledby="xw-solved-title">
+      <h2 id="xw-solved-title" tabindex="-1">完成！</h2>
+      <dl class="solved-stats">
+        <div><dt>タイム</dt><dd class="tnum">${fmtDuration(s.elapsedSec)}</dd></div>
+        <div><dt>答え合わせ</dt><dd class="tnum">${s.checks} 回</dd></div>
+        <div><dt>ヒント</dt><dd class="tnum">${s.reveals} 文字</dd></div>
+        <div><dt>連続</dt><dd class="tnum">${stats.currentStreak} 日</dd></div>
+      </dl>
+      ${s.isToday ? `<p class="next-puzzle" data-role="next"></p>` : ""}
       <div class="play-actions">
-        <button class="btn btn-primary" data-action="share">結果をコピー</button>
+        <button type="button" class="btn btn-primary" data-action="share">${share}</button>
         <a class="btn" href="${link("archive")}">過去の問題へ</a>
-      </div></div>`;
-    // 操作（キー・ボタン）の場所を結果パネルに譲る
+      </div>
+      <div data-role="share-fallback"></div>
+      ${s.link ? "" : `<p class="muted">マイページの引き継ぎコードで、別の端末でも記録を続けられます。</p>`}
+    </section>`;
     this.root.querySelector<HTMLElement>('[data-role="keyboard"]')!.hidden = true;
     this.root.querySelector<HTMLElement>('[data-role="tools"]')!.hidden = true;
+    this.root.querySelector<HTMLElement>(".timer-btn")?.setAttribute("disabled", "");
+    this.renderMenu();
     this.hidden.blur(); // 完成したら OS キーボードを閉じる
     this.fitBoard();
+    if (s.isToday) this.startCountdown();
+    if (justSolved) {
+      this.root.querySelector<HTMLElement>('[data-role="grid"]')?.classList.add("is-celebrate");
+      // 結果は見出しへのフォーカスで読み上げられる（同時にトーストは出さない）
+      this.root.querySelector<HTMLElement>("#xw-solved-title")?.focus();
+    }
+  }
+
+  /** 次の問題（JST 0:00）までの残り時間。日付が変わったら新しい問題へのリンクにする */
+  private startCountdown(): void {
+    const el = this.root.querySelector<HTMLElement>('[data-role="next"]');
+    if (!el) return;
+    const tick = () => {
+      const ms = msUntilNextJstMidnight(this.deps.now());
+      if (ms <= 0 || ms > 86_400_000) {
+        el.innerHTML = `<a href="${link("")}">新しい問題が出ています →</a>`;
+        if (this.countdown) clearInterval(this.countdown);
+        return;
+      }
+      el.textContent = `次の問題まで あと ${fmtRemaining(ms)}`;
+    };
+    tick();
+    if (this.countdown) clearInterval(this.countdown);
+    this.countdown = setInterval(tick, 30_000);
   }
 
   // ---- 入力 ----
@@ -514,10 +693,30 @@ class PlayView {
         this.onKey({ type: "toggleDir" });
         this.focusHidden();
       }
+      // ⋯ メニューの項目を押したら閉じる
+      if (btn?.closest('[data-role="menu"]')) this.toggleMenu(false);
+      if (action === "menu") this.toggleMenu(undefined, (ev as MouseEvent).detail === 0);
+      if (action === "pause") this.togglePause();
+      if (action === "toggle-timer") {
+        this.deps.storage.set(TIMER_KEY, this.deps.storage.get(TIMER_KEY) === "hidden" ? "shown" : "hidden");
+        this.applyTimerVisibility();
+        this.renderMenu();
+      }
+      if (action === "help") this.openHelp();
+      if (action === "intro-close") this.closeIntro();
+      if (action === "dialog-close") this.closeDialogs();
+      if (action === "clear-confirm") {
+        this.clearAll();
+        this.closeDialogs();
+      }
       if (action === "kb-mode") this.setKbMode(btn!.dataset.mode === "screen" ? "screen" : "device");
       if (action === "check") void this.check();
       if (action === "reveal") void this.reveal();
-      if (action === "clear") this.clearAll();
+      // 入力を消す: 確認してから（1 タップで全部消えないように）
+      if (action === "clear" && !this.s.solved) {
+        const d = this.dialog("clear-dialog");
+        if (d) openDialog(d);
+      }
       if (action === "share") void this.share();
     });
 
@@ -640,7 +839,7 @@ class PlayView {
   /** 文字列をカーソルから語に沿って書く（盤面に入れられる文字だけ）。IME 確定・画面キーボードの共通経路 */
   private typeText(text: string): void {
     const s = this.s;
-    if (s.solved) return;
+    if (s.solved || this.paused) return;
     const chars = Array.from(text).filter(isGridKana);
     if (chars.length === 0) return;
     this.selected = true; // 未選択のマスに打ったら、そのマスの語を選んだことにする
@@ -702,6 +901,7 @@ class PlayView {
     this.flushPendingRomaji();
     this.kbMode = mode;
     writeKbMode(this.deps.storage, mode);
+    this.renderMenu();
     this.root.querySelector<HTMLElement>('[data-role="keyboard"]')!.innerHTML = keyboardHtml(mode);
     // inputmode の変更はクリックのジェスチャ内で blur → focus しないと iOS が反映しない
     this.hidden.setAttribute("inputmode", mode === "screen" ? "none" : "text");
@@ -786,7 +986,7 @@ class PlayView {
 
   private onKey(a: KeyAction): void {
     const s = this.s;
-    if (s.solved) return;
+    if (s.solved || this.paused) return;
     const slot = this.currentSlot();
     switch (a.type) {
       case "char": {
@@ -919,7 +1119,7 @@ class PlayView {
 
   private async check(): Promise<void> {
     const s = this.s;
-    if (s.solved || this.busy) return;
+    if (s.solved || this.busy || this.paused) return;
     if (!s.cells.some((ch) => ch !== BLACK && ch !== EMPTY)) {
       this.setStatus("まだ何も入力されていません");
       return;
@@ -943,7 +1143,7 @@ class PlayView {
         this.setStatus(`正解 ${r.correct} / ${r.total} マス${empty ? `（空欄 ${empty}）` : ""}`);
       }
       this.refresh();
-      if (r.solved) this.renderSolved();
+      if (r.solved) this.renderSolved(true);
       else if (finePointer()) this.focusHidden();
     } catch (e) {
       const key = errorKey(e);
@@ -957,7 +1157,7 @@ class PlayView {
   private async reveal(): Promise<void> {
     const s = this.s;
     const slot = this.currentSlot();
-    if (s.solved || this.busy || !slot) return;
+    if (s.solved || this.busy || this.paused || !slot) return;
     const cell = s.cursor;
     if (s.revealed.has(cell)) {
       this.setStatus("このマスはすでに表示されています");
@@ -1006,6 +1206,7 @@ class PlayView {
     }
   }
 
+  /** 共有: スマホは OS の共有シート、PC はクリップボード。どちらも駄目なら選択できる欄に出す（トーストで流さない） */
   private async share(): Promise<void> {
     const s = this.s;
     const stats = computeStats(
@@ -1020,11 +1221,71 @@ class PlayView {
       streak: stats.currentStreak,
       url: window.location.origin + BASE,
     });
+    if (canNativeShare()) {
+      try {
+        await navigator.share({ text });
+        return;
+      } catch (e) {
+        if (e instanceof Error && e.name === "AbortError") return; // 利用者が閉じた
+      }
+    }
     try {
       await navigator.clipboard.writeText(text);
       notify("結果をコピーしました");
     } catch {
-      notify(text);
+      const box = this.root.querySelector<HTMLElement>('[data-role="share-fallback"]');
+      if (!box) return;
+      box.innerHTML = `<label class="muted" for="xw-share-text">コピーできなかったので、ここから選んでコピーしてください</label>
+        <textarea id="xw-share-text" class="share-text" readonly rows="4">${esc(text)}</textarea>`;
+      const ta = box.querySelector<HTMLTextAreaElement>("textarea")!;
+      ta.focus();
+      ta.select();
     }
   }
 }
+
+/** OS の共有シートを使う（スマホ）。PC はクリップボードのほうが期待どおり */
+function canNativeShare(): boolean {
+  return typeof navigator !== "undefined" && typeof navigator.share === "function" && !finePointer();
+}
+
+const INTRO_KEY = "xword:intro";
+const TIMER_KEY = "xword:timer";
+
+/** 遊び方・入力を消す の確認。root の中に置く（盤面ページは root を作り直さない） */
+function dialogsHtml(): string {
+  return `
+  <dialog class="dialog" data-role="help-dialog" aria-labelledby="xw-help-title">
+    <h2 id="xw-help-title">遊び方</h2>
+    <ul class="help-list">
+      <li>毎日 0 時（日本時間）に新しい 7×7 の問題が出ます。</li>
+      <li>カギの答えをカタカナで入れます。小さい「ッ・ャ・ュ・ョ」は大きく（チョコ → チヨコ）、「ー」も 1 マスです。濁点・半濁点はそのまま（ガ・パ）。ひらがなで打っても大丈夫です。</li>
+      <li>同じマスをもう一度押すか、上のカギ欄を押すと、ヨコとタテが切り替わります。‹ › で前後のカギへ。</li>
+      <li>「答え合わせ」は何回でもでき、間違ったマスが赤くなります。回数は記録と共有文に残ります。</li>
+      <li>「ヒント」はカーソルのマスの 1 文字だけを開けます。開けた文字数も記録と共有文に残ります。</li>
+      <li>タイマーを押すと一時停止します（盤面は隠れます）。</li>
+    </ul>
+    <h3>キー操作（PC）</h3>
+    <dl class="help-keys">
+      <div><dt>文字キー</dt><dd>入力（ローマ字・IME どちらでも）</dd></div>
+      <div><dt>Backspace</dt><dd>消す</dd></div>
+      <div><dt>矢印</dt><dd>マスを移動</dd></div>
+      <div><dt>Enter・Space</dt><dd>マスの語を選ぶ／ヨコとタテを切り替え</dd></div>
+      <div><dt>Tab・Shift+Tab</dt><dd>次・前のカギ</dd></div>
+      <div><dt>Ctrl+Enter・⌘+Enter</dt><dd>答え合わせ</dd></div>
+      <div><dt>Esc</dt><dd>盤面から出る（Tab でボタンやカギ一覧へ）</dd></div>
+    </dl>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-primary" data-action="dialog-close">閉じる</button>
+    </div>
+  </dialog>
+  <dialog class="dialog" data-role="clear-dialog" aria-labelledby="xw-clear-title">
+    <h2 id="xw-clear-title">入力を消しますか？</h2>
+    <p>入力した文字を全部消します。ヒントで開いた文字は残ります。タイマーと答え合わせの回数は戻りません。</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-action="dialog-close">やめる</button>
+      <button type="button" class="btn btn-danger" data-action="clear-confirm">消す</button>
+    </div>
+  </dialog>`;
+}
+

@@ -299,14 +299,6 @@ a {
   color: inherit;
   cursor: pointer;
 }
-.new-puzzle-banner {
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
-  border-radius: var(--r-sm);
-  padding: 0.6rem 0.9rem;
-  margin-bottom: 0.75rem;
-  font-size: 0.9rem;
-}
 
 /* ---- 盤面ページ ----
  * .play をコンテナにする（.board 自身は基準にしない: 自分にはクエリできず、auto の列では幅 0 になる）。
@@ -684,13 +676,262 @@ a {
   }
 }
 
+
+/* ---- 上部バー: タイマー（押すと一時停止）・⋯ メニュー・新しい問題 ---- */
+.timer-btn,
+.menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-inline-size: var(--target);
+  padding: 0 0.6rem;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-soft);
+  font-weight: 700;
+  cursor: pointer;
+}
+.timer-btn:hover,
+.menu-btn:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.timer-btn:disabled {
+  cursor: default;
+  background: transparent;
+}
+.timer-icon {
+  font-size: 0.8rem;
+}
+.timer-btn:disabled .timer-icon {
+  display: none;
+}
+.menu-btn {
+  font-size: 1.3rem;
+  line-height: 1;
+}
+.new-puzzle-link {
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+/* ⋯ メニュー。popover なら最上位レイヤー、無い環境では hidden の切り替え。位置は puzzle.ts の toggleMenu が書く */
+.menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 40;
+  min-inline-size: 13rem;
+  padding: 0.35rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-card);
+}
+.menu:not([popover])[hidden] {
+  display: none;
+}
+.menu:not([popover]):not([hidden]),
+.menu:popover-open {
+  display: grid;
+}
+.menu-item {
+  text-align: left;
+  padding: 0.4rem 0.75rem;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  font-size: 0.92rem;
+}
+.menu-item:hover {
+  background: var(--surface-2);
+}
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.menu-danger {
+  color: var(--wrong-ink);
+}
+
+/* ---- はじめての方へ（初回だけ）---- */
+.intro {
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.75rem;
+  font-size: 0.9rem;
+}
+.intro p {
+  margin: 0 0 0.5rem;
+}
+.intro-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+/* ---- 一時停止: 盤面とカギを隠し（inert）、覆いの「再開する」だけ押せる ---- */
+.play-main {
+  position: relative;
+}
+.play-main.is-paused > .board,
+.play-main.is-paused > .clue-lists {
+  visibility: hidden;
+}
+.pause-cover {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.75rem;
+  min-block-size: 16rem;
+  background: var(--surface-2);
+  border-radius: var(--r-md);
+  font-weight: 700;
+}
+.pause-cover[hidden] {
+  display: none;
+}
+
+/* ---- ダイアログ（遊び方・入力を消す の確認）---- */
+.dialog {
+  /* Tailwind の初期化が margin: 0 にするので、モーダルの中央寄せ（UA 既定の margin: auto）を戻す */
+  margin: auto;
+  max-inline-size: min(32rem, calc(100vw - 2rem));
+  max-block-size: calc(100dvh - 2rem);
+  padding: 1.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-card);
+}
+.dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.dialog h2 {
+  margin-top: 0;
+  font-size: 1.15rem;
+}
+.dialog h3 {
+  font-size: 0.95rem;
+  font-weight: 700;
+  margin: 1rem 0 0.4rem;
+}
+.dialog p {
+  margin: 0 0 0.75rem;
+}
+.dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.help-list {
+  padding-left: 1.2rem;
+  list-style: disc;
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.92rem;
+}
+.help-keys {
+  display: grid;
+  gap: 0.2rem;
+  font-size: 0.88rem;
+  margin: 0;
+}
+.help-keys > div {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.help-keys dt {
+  font-weight: 700;
+}
+.help-keys dd {
+  margin: 0;
+  color: var(--ink-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dialog[open] {
+    animation: dialog-in 0.16s ease-out;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+
+/* ---- 完成 ---- */
 .solved-panel {
-  margin-top: 0.5rem;
   text-align: center;
 }
 .solved-panel h2 {
-  margin: 0 0 0.4rem;
-  font-size: 1.3rem;
+  margin: 0 0 0.6rem;
+  font-size: 1.4rem;
+}
+.solved-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin: 0 0 0.6rem;
+}
+.solved-stats dt {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+.solved-stats dd {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+}
+.next-puzzle {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+.share-text {
+  width: 100%;
+  margin-top: 0.35rem;
+  padding: 0.5rem;
+  font-size: 1rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+}
+/* いま解けたとき: マスが左上から斜めに順に色づく（動きを減らす設定では出さない） */
+@media (prefers-reduced-motion: no-preference) {
+  .xw-grid.is-celebrate .xw-cell.is-solved {
+    animation: cell-pop 0.45s ease-out both;
+    animation-delay: calc(var(--d, 0) * 45ms);
+  }
+}
+@keyframes cell-pop {
+  0% {
+    background: var(--cell-bg);
+    scale: 1;
+  }
+  50% {
+    scale: 1.08;
+  }
+  100% {
+    background: var(--ok-bg);
+    scale: 1;
+  }
+}
+
+/* ---- 読み込み中の骨組み ---- */
+.play.is-loading .xw-cell {
+  cursor: default;
+  background: var(--surface-2);
+}
+.play.is-loading .clue-bar {
+  background: var(--surface-2);
 }
 
 /* ---- アーカイブ・マイページ ---- */

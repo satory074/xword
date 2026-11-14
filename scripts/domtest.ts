@@ -2,7 +2,8 @@
 // 実行: npx tsx scripts/domtest.ts（Supabase には一切接続しない）
 // 不変条件: ①未連携で解いた結果が端末に残る ②引き継ぎコードで連携済みなら、起動時に未同期分だけが 1 回同期される
 //           ③同期済みなら再送しない ④誤りマスは答え合わせで赤くなり、入力すると消える
-//           ⑤IME で語をまとめて確定すると全文字が盤面に入り、変換中は何も書かれず、確定の Enter で答え合わせも縦横切替もされない
+//           ⑤IME で語をまとめて確定すると全文字が盤面に入り、変換中は何も書かれず、確定の Enter で答え合わせも縦横切替もされない。
+//            「入力を消す」は確認で「消す」を押すまで盤面を変えない
 //           ⑥矢印は黒マスを飛ばして盤面を動き、語の外では未選択。Enter 1 回目でそのマスの語を選び、2 回目以降で縦横を切り替える
 //           ⑦引き継ぎコードが無効（BAD_CODE）になったら連携だけ外れ、端末の記録は消えず、答え合わせはコードなしで続く
 //           ⑧マイページの発行で端末の記録が全部預けられ、削除は 2 回押しでだけ実行され、端末の記録は残る
@@ -290,8 +291,16 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   assert(outside.length === 0, "語の外のマスには何も入らない");
   assert(input.value === "", "確定後の隠し input は空");
 
-  // IME オフのローマ字: 1 字ずつ input が来る。n は語末で確定
+  // 「入力を消す」は確認で「消す」を押すまで盤面を変えない（1 タップで全部消えない）
   dom.root.querySelector<HTMLElement>('[data-action="clear"]')!.click();
+  assert(
+    slot.cells.map((c) => dom.root.querySelector(`[data-cell="${c}"] .xw-ch`)!.textContent).join("") === answer,
+    "「入力を消す」を押しただけでは盤面は変わらない（確認が出る）",
+  );
+  dom.root.querySelector<HTMLElement>('[data-action="clear-confirm"]')!.click();
+  assert(slot.cells.every((c) => dom.root.querySelector(`[data-cell="${c}"] .xw-ch`)!.textContent === ""), "確認で「消す」を押すと消える");
+
+  // IME オフのローマ字: 1 字ずつ input が来る。n は語末で確定
   dom.root.querySelector<HTMLElement>(`[data-slot="${slot.id}"]`)!.click();
   for (const ch of "pan") {
     input.value = ch;
@@ -306,6 +315,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
 
   // ゛は直前に打った文字に付く（カーソルは進んでいる）
   dom.root.querySelector<HTMLElement>('[data-action="clear"]')!.click();
+  dom.root.querySelector<HTMLElement>('[data-action="clear-confirm"]')!.click();
   typeIntoSlot(dom, slot.id, "カ");
   dom.root.querySelector<HTMLElement>('[data-key="dakuten"]')!.click();
   assert(dom.root.querySelector(`[data-cell="${c0}"] .xw-ch`)!.textContent === "ガ", "カ → ゛ → ガ");
