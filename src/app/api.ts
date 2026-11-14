@@ -1,15 +1,22 @@
 // Api インターフェース（src/lib/types.ts）の Supabase 実装。
 // snake_case ⇔ camelCase の変換とエラーの日本語化はここで完結させる。
-import { apiErrorMessage } from "../lib/errors";
-import type { Api, CheckResult, DateList, PublicPuzzle, PuzzleResponse, SolveRow, SyncItem } from "../lib/types";
+import { toApiError } from "../lib/errors";
+import type { Api, BookSync, CheckResult, DateList, PublicPuzzle, PuzzleResponse, SolveRow, SyncItem } from "../lib/types";
 import { getSupabase } from "./supabase";
 
 function fail(error: { message: string }): never {
-  throw new Error(apiErrorMessage(error.message));
+  throw toApiError(error.message);
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- Supabase 行の境界変換 */
 type Row = Record<string, any>;
+
+// p_code はあるときだけ送る（無いときの呼び出しは 005 以前の署名とも一致する）
+const withCode = (code: string | null) => (code ? { p_code: code } : {});
+
+function mapBook(r: Row): BookSync {
+  return { bookId: r.book_id, code: r.code, solves: ((r.solves as Row[]) ?? []).map(mapSolve) };
+}
 
 function mapSolve(row: Row): SolveRow {
   return {
@@ -43,11 +50,12 @@ export function realApi(): Api {
       return { dates: (r.dates as string[]) ?? [], latest: r.latest ?? null, today: r.today };
     },
 
-    async checkGrid(date, cells, durationSec): Promise<CheckResult> {
+    async checkGrid(date, cells, durationSec, code): Promise<CheckResult> {
       const { data, error } = await sb.rpc("check_grid", {
         p_date: date,
         p_cells: cells,
         p_duration_sec: durationSec,
+        ...withCode(code),
       });
       if (error) fail(error);
       const r = data as Row;
@@ -60,26 +68,33 @@ export function realApi(): Api {
       };
     },
 
-    async revealCell(date, cell): Promise<string> {
-      const { data, error } = await sb.rpc("reveal_cell", { p_date: date, p_cell: cell });
+    async revealCell(date, cell, code): Promise<string> {
+      const { data, error } = await sb.rpc("reveal_cell", { p_date: date, p_cell: cell, ...withCode(code) });
       if (error) fail(error);
       return String(data);
     },
 
-    async syncResults(items: SyncItem[]): Promise<SolveRow[]> {
-      const { data, error } = await sb.rpc("sync_results", { p_items: items });
+    async createBook(items: SyncItem[]): Promise<BookSync> {
+      const { data, error } = await sb.rpc("create_book", { p_items: items });
       if (error) fail(error);
-      return ((data as Row[]) ?? []).map(mapSolve);
+      return mapBook(data as Row);
     },
 
-    async fetchMySolves(): Promise<SolveRow[]> {
-      const { data, error } = await sb
-        .from("solves")
-        .select("*")
-        .order("puzzle_date", { ascending: false })
-        .limit(1000);
+    async syncResults(code: string, items: SyncItem[]): Promise<BookSync> {
+      const { data, error } = await sb.rpc("sync_results", { p_code: code, p_items: items });
       if (error) fail(error);
-      return (data as Row[]).map(mapSolve);
+      return mapBook(data as Row);
+    },
+
+    async rotateCode(code: string): Promise<string> {
+      const { data, error } = await sb.rpc("rotate_code", { p_code: code });
+      if (error) fail(error);
+      return String(data);
+    },
+
+    async deleteBook(code: string): Promise<void> {
+      const { error } = await sb.rpc("delete_book", { p_code: code });
+      if (error) fail(error);
     },
   };
 }

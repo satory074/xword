@@ -9,7 +9,7 @@
     "preview": "astro preview",
     "astro": "astro",
     "typecheck": "astro check",
-    "test": "tsx scripts/smoketest.ts && tsx scripts/domtest.ts",
+    "test": "tsx scripts/smoketest.ts && tsx scripts/domtest.ts && tsx scripts/sqltest.ts",
     "gen": "tsx scripts/gen.ts",
     "push": "tsx scripts/push.ts",
     "stress": "tsx scripts/stress.ts",
@@ -25,6 +25,7 @@
     "typescript": "^5.7.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.5.16",
     "@types/jsdom": "^28.0.3",
     "@types/node": "^25.9.0",
     "jsdom": "^29.1.1",

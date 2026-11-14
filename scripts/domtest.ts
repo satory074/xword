@@ -1,16 +1,18 @@
-// DOM レベルのテスト: フェイク Api / Auth / KV を注入して boot → 入力 → 答え合わせ → 同期を jsdom で検証。
+// DOM レベルのテスト: フェイク Api / KV を注入して boot → 入力 → 答え合わせ → 同期を jsdom で検証。
 // 実行: npx tsx scripts/domtest.ts（Supabase には一切接続しない）
-// 不変条件: ①未ログインで解いた結果が端末に残る ②ログイン後の起動で未同期分だけが 1 回同期される
+// 不変条件: ①未連携で解いた結果が端末に残る ②引き継ぎコードで連携済みなら、起動時に未同期分だけが 1 回同期される
 //           ③同期済みなら再送しない ④誤りマスは答え合わせで赤くなり、入力すると消える
 //           ⑤IME で語をまとめて確定すると全文字が盤面に入り、変換中は何も書かれず、確定の Enter で答え合わせも縦横切替もされない
 //           ⑥矢印は黒マスを飛ばして盤面を動き、語の外では未選択。Enter 1 回目でそのマスの語を選び、2 回目以降で縦横を切り替える
+//           ⑦引き継ぎコードが無効（BAD_CODE）になったら連携だけ外れ、端末の記録は消えず、答え合わせはコードなしで続く
+//           ⑧マイページの発行で端末の記録が全部預けられ、削除は 2 回押しでだけ実行され、端末の記録は残る
 import { JSDOM } from "jsdom";
 import { loadBank, type WordEntry } from "../src/lib/bank";
 import { cellIndex, deriveSlots, scoreCells } from "../src/lib/grid";
 import { toHiragana } from "../src/lib/kana";
 import { createRng } from "../src/lib/rng";
-import { memoryKV, progressKey, readResults } from "../src/lib/storage";
-import type { Api, AppDeps, AuthCtl, KV, SessionInfo, SolveRow, SyncItem } from "../src/lib/types";
+import { memoryKV, progressKey, readLink, readResults, writeLink, writeResult } from "../src/lib/storage";
+import type { Api, AppDeps, KV, SolveRow, SyncItem } from "../src/lib/types";
 import { readTemplates } from "./gen/bankio";
 import { generatePuzzle } from "./gen/generate";
 import { emptyHistory } from "./gen/history";
@@ -55,11 +57,15 @@ const slots = deriveSlots(gen.spec.grid);
 // ---- フェイク ----
 interface World {
   api: Api;
-  calls: { check: number; reveal: number; sync: SyncItem[][]; fetch: number };
+  calls: { check: number; reveal: number; sync: SyncItem[][]; checkCodes: (string | null)[] };
   rows: SolveRow[];
 }
-function makeWorld(): World {
-  const calls = { check: 0, reveal: 0, sync: [] as SyncItem[][], fetch: 0 };
+/** badCode: コード付きの呼び出しを BAD_CODE で拒否する（別端末で作り直された状態） */
+function makeWorld(opts: { badCode?: boolean } = {}): World {
+  const calls = { check: 0, reveal: 0, sync: [] as SyncItem[][], checkCodes: [] as (string | null)[] };
+  const bad = (code: string | null) => {
+    if (code && opts.badCode) throw new Error("BAD_CODE");
+  };
   const rows: SolveRow[] = [];
   const api: Api = {
     async getPuzzle(date) {
@@ -68,8 +74,10 @@ function makeWorld(): World {
     async listDates() {
       return { dates: [DATE], latest: DATE, today: DATE };
     },
-    async checkGrid(date, cells) {
+    async checkGrid(date, cells, _dur, code) {
       calls.check++;
+      calls.checkCodes.push(code);
+      bad(code);
       assert(date === DATE, "checkGrid の日付");
       const sc = scoreCells(gen.solution, cells);
       return { ...sc, checks: null };
@@ -78,7 +86,8 @@ function makeWorld(): World {
       calls.reveal++;
       return gen.solution[cell]!;
     },
-    async syncResults(items) {
+    async syncResults(code, items) {
+      bad(code);
       calls.sync.push(items);
       for (const it of items) {
         const sc = scoreCells(gen.solution, it.cells);
@@ -94,26 +103,19 @@ function makeWorld(): World {
           solvedAt: it.solvedAt,
         });
       }
-      return rows;
+      return { bookId: "b1", code, solves: rows };
     },
-    async fetchMySolves() {
-      calls.fetch++;
-      return rows;
+    async createBook() {
+      throw new Error("domtest では使わない");
+    },
+    async rotateCode() {
+      throw new Error("domtest では使わない");
+    },
+    async deleteBook() {
+      throw new Error("domtest では使わない");
     },
   };
   return { api, calls, rows };
-}
-function makeAuth(session: SessionInfo | null): AuthCtl {
-  return {
-    async getSession() {
-      return session;
-    },
-    async signIn() {},
-    async signOut() {},
-    onChange() {
-      return () => undefined;
-    },
-  };
 }
 
 // ---- jsdom ----
@@ -161,7 +163,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
 // ---- ⓪ ヒントはカーソルのマス 1 文字だけ開く（語を丸ごと見せない）----
 {
   const world = makeWorld();
-  const deps: AppDeps = { api: world.api, auth: makeAuth(null), storage: memoryKV(), now: () => NOW };
+  const deps: AppDeps = { api: world.api, storage: memoryKV(), now: () => NOW };
   const dom = await bootPuzzle(deps);
   const cursor = slots[0]!.cells[0]!; // 初期カーソル
   dom.root.querySelector<HTMLElement>('[data-action="reveal"]')!.click();
@@ -174,11 +176,11 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   assert(world.calls.reveal === 1, "同じマスを二度は開かない（サーバーを呼ばない）");
 }
 
-// ---- ① 未ログインで解く → 端末に結果が残る ----
+// ---- ① 未連携で解く → 端末に結果が残る ----
 {
   const kv: KV = memoryKV();
   const world = makeWorld();
-  const deps: AppDeps = { api: world.api, auth: makeAuth(null), storage: kv, now: () => NOW };
+  const deps: AppDeps = { api: world.api, storage: kv, now: () => NOW };
   const dom = await bootPuzzle(deps);
   assert(dom.root.querySelectorAll("[data-cell]").length === 49 - gen.spec.grid.join("").split("#").length + 1, "白マスの数だけセルが描画される");
   assert(dom.root.querySelectorAll("[data-slot]").length === slots.length, "全スロットのカギが並ぶ");
@@ -202,32 +204,55 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   assert(dom.root.querySelector(".solved-panel") !== null, "完成パネルが出る");
   const results = readResults(kv);
   assert(results[DATE]?.solved === true && results[DATE].checks === 2, "端末の結果が solved / checks=2 で残る");
-  assert(results[DATE]!.syncedTo.length === 0, "未ログインなので未同期");
+  assert(results[DATE]!.syncedTo.length === 0, "未連携なので未同期");
   assert(kv.get(`xword:progress:v1:${DATE}`) === null, "完答したら途中保存は消える");
   console.log("[play] OK");
 
-  // ---- ② ログインして起動 → 未同期分だけ 1 回同期、サーバー行で置換 ----
-  const session: SessionInfo = { userId: "u1", displayName: "テスト", avatarUrl: null };
-  const deps2: AppDeps = { api: world.api, auth: makeAuth(session), storage: kv, now: () => NOW };
+  // ---- ② コードで連携して起動 → 未同期分だけ 1 回同期、サーバー行で置換 ----
+  writeLink(kv, { bookId: "b1", code: "K7QD2MXP9F3HWR6T" });
+  const deps2: AppDeps = { api: world.api, storage: kv, now: () => NOW };
   const dom2 = await bootPuzzle(deps2);
   assert(world.calls.sync.length === 1 && world.calls.sync[0]!.length === 1, "同期が 1 回・1 件");
   assert(world.calls.sync[0]![0]!.date === DATE && world.calls.sync[0]![0]!.cells === gen.solution, "同期内容は完成盤面");
   const after = readResults(kv);
-  assert(after[DATE]!.syncedTo.includes("u1"), "同期済みマークが付く");
-  assert(dom2.root.querySelector(".solved-panel") !== null, "ログイン後も完成状態で表示");
+  assert(after[DATE]!.syncedTo.includes("b1"), "同期済みマークが付く");
+  assert(dom2.root.querySelector(".solved-panel") !== null, "連携後も完成状態で表示");
 
   // ---- ③ 再起動 → 再送しない ----
   await bootPuzzle(deps2);
-  assert(world.calls.sync.length === 1, "同期済みは再送しない");
-  assert(world.calls.fetch === 1, "代わりに自分の記録を取得する");
+  assert(world.calls.sync.length === 2 && world.calls.sync[1]!.length === 0, "同期済みは再送せず、記録の取得だけ行う");
   console.log("[sync] OK");
+
+  // ---- ⑦ コードが無効になった（別端末で作り直し）→ 連携だけ外れ、端末の記録は残る ----
+  const deps3: AppDeps = { api: makeWorld({ badCode: true }).api, storage: kv, now: () => NOW };
+  const dom3 = await bootPuzzle(deps3);
+  assert(readLink(kv) === null, "BAD_CODE で連携が外れる");
+  assert(readResults(kv)[DATE]?.solved === true, "端末の記録は消えない");
+  assert(dom3.root.querySelector(".solved-panel") !== null, "完成状態のまま表示される");
+}
+
+// ---- ⑦' 答え合わせ中にコードが無効になっても、コードなしでやり直して採点される ----
+{
+  const kv: KV = memoryKV();
+  writeLink(kv, { bookId: "b1", code: "K7QD2MXP9F3HWR6T" });
+  const world = makeWorld();
+  const dom = await bootPuzzle({ api: world.api, storage: kv, now: () => NOW }); // 起動時の同期は通る
+  const rejecting = makeWorld({ badCode: true });
+  world.api.checkGrid = rejecting.api.checkGrid; // その後、別端末で作り直された
+  for (const s of slots) typeIntoSlot(dom, s.id, gen.answers[s.id]!);
+  dom.root.querySelector<HTMLElement>('[data-action="check"]')!.click();
+  await tick();
+  assert(rejecting.calls.checkCodes.join(",") === "K7QD2MXP9F3HWR6T,", `コード付きで拒否 → コードなしで再試行（${rejecting.calls.checkCodes.join(",")}）`);
+  assert(dom.root.querySelector(".solved-panel") !== null && readLink(kv) === null, "採点されて完成し、連携は外れる");
+  assert(readResults(kv)[DATE]?.solved === true && readResults(kv)[DATE]!.syncedTo.length === 0, "結果は未同期として端末に残る");
+  console.log("[bad code] OK");
 }
 
 // ---- ⑤ IME: 変換中は何も書かれず、確定で全文字が入る。確定の Enter は答え合わせにならない ----
 {
   const kv: KV = memoryKV();
   const world = makeWorld();
-  const deps: AppDeps = { api: world.api, auth: makeAuth(null), storage: kv, now: () => NOW };
+  const deps: AppDeps = { api: world.api, storage: kv, now: () => NOW };
   const dom = await bootPuzzle(deps);
   const win = dom.root.ownerDocument.defaultView!;
   const slot = slots[0]!;
@@ -296,7 +321,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
 // ---- ⑥ 矢印で盤面を動く → 語の外では未選択 → Enter 1 回目で選ぶ → 2 回目以降で縦横切替。黒マスは飛ばす ----
 {
   const world = makeWorld();
-  const deps: AppDeps = { api: world.api, auth: makeAuth(null), storage: memoryKV(), now: () => NOW };
+  const deps: AppDeps = { api: world.api, storage: memoryKV(), now: () => NOW };
   const dom = await bootPuzzle(deps);
   const win = dom.root.ownerDocument.defaultView!;
   const input = dom.hidden();
@@ -344,6 +369,42 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   key("ArrowDown");
   assert(cursor() === to, "矢印は黒マスを飛ばして次の白マスへ");
   console.log("[arrows] OK");
+}
+
+// ---- ⑧ マイページ: 発行で端末の記録を全部預けてコードを保存。削除は 2 回押しでだけ実行し、端末の記録は残す ----
+{
+  const kv: KV = memoryKV();
+  writeResult(kv, DATE, {
+    cells: gen.solution, correctCells: 1, totalCells: 1, solved: true, checks: 1, reveals: 0,
+    durationSec: 60, solvedAt: null, syncedTo: [],
+  });
+  const world = makeWorld();
+  const created: SyncItem[][] = [];
+  let deleted = 0;
+  world.api.createBook = async (items) => {
+    created.push(items);
+    return { bookId: "b9", code: "ABCDEFGHJKMNPQRS", solves: [] };
+  };
+  world.api.deleteBook = async () => {
+    deleted++;
+  };
+  const { boot } = await import("../src/app/mypage");
+  const dom = setupDom();
+  await boot(dom.root, dom.header, { api: world.api, storage: kv, now: () => NOW });
+  const press = async (action: string) => {
+    dom.root.querySelector<HTMLElement>(`[data-action="${action}"]`)!.click();
+    await tick();
+  };
+  await press("issue");
+  assert(created.length === 1 && created[0]!.length === 1 && created[0]![0]!.date === DATE, "発行で端末の記録が全部送られる");
+  assert(readLink(kv)?.code === "ABCDEFGHJKMNPQRS", "コードが端末に保存される");
+  assert(dom.root.querySelector('[data-role="code"]')!.textContent === "ABCD-EFGH-JKMN-PQRS", "発行直後はコードを区切って表示");
+  await press("delete");
+  assert(deleted === 0 && readLink(kv) !== null, "削除は 1 回目では実行しない");
+  await press("delete");
+  assert(deleted === 1 && readLink(kv) === null, "2 回目で削除し、連携を外す");
+  assert(readResults(kv)[DATE]?.solved === true, "サーバーを削除しても端末の記録は残る");
+  console.log("[mypage] OK");
 }
 
 console.log("✅ domtest passed");

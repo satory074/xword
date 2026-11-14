@@ -1,9 +1,9 @@
 # xword
 
-毎日 1 問、7×7 のカタカナクロスワード。未ログインでも遊べて、Google でログインすると記録（完答日数・連続日数）が端末をまたいで残る。
+毎日 1 問、7×7 のカタカナクロスワード。ログインは無い。記録（完答日数・連続日数）は端末に残り、マイページで「引き継ぎコード」を発行すると端末をまたいで残せる（メールアドレスや名前は預からない）。
 
 - 本番: https://satory074.github.io/xword/
-- スタック: Astro 5 + Tailwind v4 + TypeScript（GitHub Pages 静的ホスティング）＋ Supabase（Auth / Postgres）
+- スタック: Astro 5 + Tailwind v4 + TypeScript（GitHub Pages 静的ホスティング）＋ Supabase（Postgres のみ。Auth は使わない）
 - 問題は `../xword-private/`（**非公開リポ**）の語彙バンクからローカルで生成し、Supabase に登録する
 
 ## コマンド
@@ -13,7 +13,7 @@ npm install
 npm run dev        # http://localhost:4321/xword/（.env に PUBLIC_SUPABASE_URL / ANON_KEY）
 npm run build      # dist/ に静的ファイル生成
 npm run typecheck  # astro check
-npm run test       # smoketest（純ロジック・テンプレート・語彙バンク lint）+ domtest（jsdom、フェイク Api 注入）
+npm run test       # smoketest（純ロジック・テンプレート・語彙バンク lint）+ domtest（jsdom、フェイク Api 注入）+ sqltest（PGlite に migrations を流して権限を検査）
 
 npm run bankstats                         # 語彙バンクの統計（長さ別・薄い文字・カギのレベル網羅率）
 npm run wiki -- --file animals            # 表記を ja.wikipedia で引いて要約と閲覧数を ../xword-private/wiki/ にキャッシュ（カギ執筆の裏取り用）
@@ -26,17 +26,25 @@ npm run push                              # 未来日の問題を Supabase に�
 
 ## アーキテクチャ
 
-**解答はサーバーにしかない。** 問題（盤面・カギ）も `get_puzzle` RPC が JST 今日以前だけ返す。答え合わせは `check_grid` RPC がサーバー側で採点し、ログイン中なら `solves` に記録する。ヒントは `reveal_cell` RPC がカーソルのマス **1 文字だけ**返す（語を丸ごと見せると想起が消えて定着しない）。未ログインの結果は localStorage に残り、ログイン時に `sync_results` RPC がサーバーで再採点して取り込む（クライアントの「解けた」は信用しない）。
+**解答はサーバーにしかない。** 問題（盤面・カギ）も `get_puzzle` RPC が JST 今日以前だけ返す。答え合わせは `check_grid` RPC がサーバー側で採点し、ヒントは `reveal_cell` RPC がカーソルのマス **1 文字だけ**返す（語を丸ごと見せると想起が消えて定着しない）。結果はまず localStorage に残る。
+
+**記録の引き継ぎはログインではなく「引き継ぎコード」**（`005_transfer_code.sql`）。個人情報を預からないため、Google ログインは採らなかった（2026-11-14）。
+- マイページで発行すると `create_book` が「記録帳」（ランダム id）を作り、端末の記録をサーバーで再採点して取り込み、コード（Crockford base32 の 16 文字 = 80 bit）を 1 度だけ返す。別端末ではコードを入れると `sync_results` が記録を合流させる。以後はコード付きの `check_grid` / `reveal_cell` がその記録帳に書く
+- DB に置くのは `sha256(コード)` だけ。コードの生成も正規化（O→0 など）もサーバーだけが行う。80 bit の乱数なので総当たりは現実的でなく、試行回数制限は置かない。記録帳の作成だけは全体で 1 時間 60 件まで（`BUSY`）
+- コードは記録帳を読み書きできる鍵。作り直し（`rotate_code`）で古いコードは `BAD_CODE` になる。`BAD_CODE` を受けた端末は連携だけ外し、端末の記録は消さない
+- Supabase Auth の新規登録はダッシュボードで止めてある（下の「セットアップ」）。テーブルは anon / authenticated から一切触れず、読み書きは SECURITY DEFINER の RPC だけ
 
 ```
 src/lib/    純 TS（DOM・supabase 依存なし）: kana（正規化）/ romaji（ローマ字→カナ）/ grid（盤面・採点）/ bank（語彙索引）/ rng / date（JST）
             storage（端末保存・記録の優劣）/ stats（連続日数）/ share / errors / types（Api I/F = 境界）
-src/app/    DOM 層: supabase / auth / api（Api 実装）/ real（エントリ）/ header / ui
-            puzzle（盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ sync / archive / mypage
+src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ header / ui
+            puzzle（盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ sync（引き継ぎコードの発行・入力・同期）/ archive / mypage
 src/pages/  index（今日 / ?d=YYYY-MM-DD）/ archive / mypage
 scripts/    gen.ts（生成 CLI）/ gen/{fill,lint,level,history,generate,preview,bankio}.ts / push.ts / stress.ts / bankstats.ts / wiki.ts
+            smoketest.ts / domtest.ts / sqltest.ts（005 の「誰が何をできるか」を PGlite で検査）
 data/templates/7x7.json   黒マステンプレート（7 種とその転置・反転のうち、実語彙で埋まることを確認した変種のみ）
 supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガー）/ 002_rpc.sql（RPC・権限）/ 003_reveal_cell.sql（1 文字ヒント）/ 004_drop_reveal_slot.sql
+                          / 005_transfer_code.sql（ログイン廃止・引き継ぎコード。誰が何をできるかは冒頭の表）
 ../xword-private/         words/*.json（語彙バンク）・out/（生成結果、解答入り。難語の間隔反復の履歴でもある）← 公開しない
 ```
 
@@ -79,13 +87,9 @@ supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガ�
 ### 1. Supabase プロジェクト（無料枠）
 
 1. https://supabase.com で新規プロジェクト作成（リージョン ap-northeast-1）
-2. **Google OAuth**: Google Cloud Console で OAuth クライアント ID を作成
-   - 承認済みリダイレクト URI: `https://<project-ref>.supabase.co/auth/v1/callback`
-3. Supabase Dashboard > Authentication > Providers > Google を有効化（クライアント ID / シークレット）
-4. Authentication > URL Configuration:
-   - Site URL: `https://satory074.github.io/xword/`
-   - Additional Redirect URLs: `http://localhost:4321/xword/`
-5. SQL Editor で **順番に** 実行: `supabase/migrations/001_schema.sql` → `002_rpc.sql`
+2. **ログインを全部止める**（Supabase Auth は使わない。止めないとメールでの新規登録が既定で開いていて、誰でも任意のメールアドレスで利用者を作れる）
+   - Authentication > Sign In / Providers: 「Allow new users to sign up」を OFF、Email プロバイダも OFF（Google・匿名も OFF のまま）
+3. SQL Editor で **順番に** 実行: `supabase/migrations/001_schema.sql` → `002` → `003` → `004` → `005`
 
 ### 2. ローカル
 
@@ -107,14 +111,17 @@ npm run dev
 ### セキュリティ確認（anon key で叩いて全部拒否されること）
 
 ```bash
-U=https://<project-ref>.supabase.co; K=<anon key>
-curl -s "$U/rest/v1/puzzles?select=*" -H "apikey: $K" -H "Authorization: Bearer $K"            # → [] （select ポリシーなし）
-curl -s "$U/rest/v1/solves" -X POST -H "apikey: $K" -H "Authorization: Bearer $K" \
-  -H "Content-Type: application/json" -d '{"user_id":"00000000-0000-0000-0000-000000000000","puzzle_date":"2030-01-01","puzzle_version":1,"cells":"","total_cells":0}'   # → 42501 エラー
-curl -s "$U/rest/v1/rpc/get_puzzle" -X POST -H "apikey: $K" -H "Authorization: Bearer $K" \
-  -H "Content-Type: application/json" -d '{"p_date":"2099-01-01"}'                           # → PUZZLE_NOT_AVAILABLE
-curl -s "$U/rest/v1/rpc/sync_results" -X POST -H "apikey: $K" -H "Authorization: Bearer $K" \
-  -H "Content-Type: application/json" -d '{"p_items":[]}'                                    # → permission denied
+set -a; . ./.env; set +a; U=$PUBLIC_SUPABASE_URL; K=$PUBLIC_SUPABASE_ANON_KEY   # キーを画面に出さない
+H=(-H "apikey: $K" -H "Authorization: Bearer $K" -H "Content-Type: application/json")
+curl -s "$U/auth/v1/settings" -H "apikey: $K"                                                  # → "disable_signup":true、external は全部 false
+# ↓ 新規登録を止めた「後」にだけ叩く（止める前だと本当に利用者が作られる。settings で disable_signup:true を確かめてから）
+curl -s "$U/auth/v1/signup" -X POST "${H[@]}" -d '{"email":"probe@example.com","password":"x-probe-123456"}'   # → signup_disabled
+curl -s "$U/rest/v1/puzzles?select=*" "${H[@]}"                                                 # → [] （select ポリシーなし）
+curl -s "$U/rest/v1/record_books?select=*" "${H[@]}"                                            # → 42501 permission denied
+curl -s "$U/rest/v1/solves?select=*" "${H[@]}"                                                  # → 42501 permission denied
+curl -s "$U/rest/v1/rpc/book_for" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'          # → 権限なし（内部関数）
+curl -s "$U/rest/v1/rpc/sync_results" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'      # → BAD_CODE
+curl -s "$U/rest/v1/rpc/get_puzzle" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"}'              # → PUZZLE_NOT_AVAILABLE
 ```
 
 ## 運用

@@ -101,17 +101,6 @@ a {
   background: var(--surface-2);
   color: var(--ink);
 }
-.header-user {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
-.avatar {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 1px solid var(--border);
-}
 
 /* ---- 汎用 ---- */
 .card {
@@ -473,6 +462,54 @@ a {
 .stat-label {
   font-size: 0.82rem;
   color: var(--ink-soft);
+}
+
+/* ---- 端末の引き継ぎ（マイページ）---- */
+.transfer {
+  margin-top: 1.25rem;
+}
+.transfer h2 {
+  margin-top: 0;
+}
+.transfer-code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  margin: 0.25rem 0;
+  overflow-wrap: anywhere;
+}
+.transfer-notes {
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  padding-left: 1.1rem;
+  margin: 0.5rem 0;
+}
+.transfer-enter {
+  display: grid;
+  gap: 0.35rem;
+  margin-top: 0.5rem;
+}
+.transfer-row {
+  display: flex;
+  gap: 0.5rem;
+}
+.transfer-input {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 1rem; /* 16px 未満だと iOS がフォーカス時に拡大する */
+  text-transform: uppercase;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.5rem 0.6rem;
+}
+.btn-danger {
+  color: var(--wrong);
+  border-color: var(--wrong);
 }
 
 /* ---- フッター ---- */

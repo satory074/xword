@@ -4,18 +4,18 @@ Guidance for Claude Code (claude.ai/code) when working in this repository.
 
 # `xword` — 毎日 1 問のカタカナクロスワード
 
-Astro 5, Tailwind v4, TypeScript, GitHub Pages 静的サイト ＋ Supabase（Auth/Postgres）。cookmaker と同じ構成。
+Astro 5, Tailwind v4, TypeScript, GitHub Pages 静的サイト ＋ Supabase（Postgres のみ。**Auth は使わない**）。
 
 ```bash
 npm run dev / build / typecheck
-npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数）+ domtest（jsdom、フェイク Api）
+npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるかを検査）
 npm run gen -- --date YYYY-MM-DD --days N [--force] [--mix 24/48/28] [--new 2] [--review 2]   # 問題生成 → ../xword-private/out/
 npm run push        # Supabase へ登録（.env の SUPABASE_SERVICE_ROLE_KEY）
 npm run stress / bankstats                  # stress は新出/復習の実績と 3〜7 日復習の命中率、bankstats はカギの網羅率・難語在庫・頻出語も出す
 npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数を ../xword-private/wiki/ にキャッシュ（カギ執筆の裏取り）
 ```
 
-**アーキテクチャ**: **解答はサーバー側にしかない**。`puzzles` に select ポリシーを作らず、`get_puzzle` RPC が JST 今日以前の spec だけ返す。答え合わせは `check_grid` RPC で採点、ヒントは `reveal_cell`（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。未ログインは localStorage、ログイン時に `sync_results` がサーバーで再採点して取り込む。`src/lib/`（純 TS、相対 import、DOM/supabase 禁止）→ `src/app/`（DOM 層。`real.ts` が実依存を注入、domtest はフェイク注入）→ `src/pages/` 殻。詳細は README。
+**アーキテクチャ**: **解答はサーバー側にしかない**。`puzzles` に select ポリシーを作らず、`get_puzzle` RPC が JST 今日以前の spec だけ返す。答え合わせは `check_grid` RPC で採点、ヒントは `reveal_cell`（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。記録はまず localStorage。**ログインは無く、端末の引き継ぎは「引き継ぎコード」**（`005_transfer_code.sql`。冒頭に「誰が何をできるか」の表）: マイページで `create_book` が記録帳を作ってコードを返し、別端末は `sync_results(code, items)` で合流。連携中は `check_grid`/`reveal_cell` にコードを付けて記録する。`src/lib/`（純 TS、相対 import、DOM/supabase 禁止）→ `src/app/`（DOM 層。`real.ts` が実依存を注入、domtest はフェイク注入）→ `src/pages/` 殻。詳細は README。
 
 **語彙バンクと生成結果は `../xword-private/`（非公開リポ）**。公開リポに置くとカギ→答えが grep できる。`out/*.json` は解答入りで、削除しない（語のクールダウン履歴）。
 
@@ -35,4 +35,8 @@ npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数
 - **入力モード**は `xword:kb`（`device`＝端末のキーボード（既定）/ `screen`＝50 音パネル）。`inputmode` の切替はクリック内で blur→focus しないと iOS が反映しない。ローマ字は `src/lib/romaji.ts`（バッファの `"N"` は nn の 2 つ目）。゛゜は `lastTyped`（直前に書いたマス）に掛ける
 - **ヒントは 1 マス 1 文字**（`reveal_cell`）。`solves.reveals` は 003 以降「文字数」（002 までの行は語数）。旧 `reveal_slot` はキャッシュされた旧クライアント用に残し、`004_drop_reveal_slot.sql` で削除する
 - Supabase 無料枠は 1 週間無アクセスで停止 → `.github/workflows/keepalive.yml` が毎日 RPC を叩く
-- OAuth の redirectTo は base path `/xword/` 込み（`app/auth.ts`）。Supabase の Redirect URLs に localhost と本番の両方を登録
+- **引き継ぎコードは鍵**（16 文字 Crockford base32 = 80 bit）。DB には `sha256` だけを置き、平文を保存する列を作らない。生成も正規化（O→0、I/L→1、区切り除去）も**サーバーだけ**で行い、TS 側に鏡像を作らない（`sync_results` が正規化済みのコードを返し、端末はそれを `xword:link:v1` に保存）。共有テキストやログにコードを混ぜない
+- `BAD_CODE`（別端末で作り直し・削除）を受けたら連携だけ外す。**端末の記録は消さない**。答え合わせ・ヒントはコードなしで 1 回やり直す（`puzzle.ts` の `withLink`）
+- 005 で表・RPC を足したら `scripts/sqltest.ts` の不変条件も直す。Supabase は public の表・関数に anon/authenticated の全権限を既定で付けるので、内部関数は `revoke execute`、表は `revoke all` を必ず書く（sqltest のスタブも同じ既定権限にしてある）
+- Supabase Auth の新規登録はダッシュボードで止める（既定ではメール登録が開いている）。`/auth/v1/settings` の `disable_signup:true` で確認
+- RPC のエラーは `api.ts` が `ApiError`（日本語 message ＋ 元の key）にして投げる。分岐は `errorKey(e)` で key を見る（message は日本語化済みなので文字列一致では判定できない）

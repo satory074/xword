@@ -9,6 +9,7 @@ import { shareText } from "../lib/share";
 import { computeStats } from "../lib/stats";
 import {
   betterSolve,
+  clearLink,
   clearProgress,
   readProgress,
   readResults,
@@ -16,7 +17,7 @@ import {
   writeResult,
   type Progress,
 } from "../lib/storage";
-import type { AppDeps, LocalResult, PublicPuzzle, SessionInfo } from "../lib/types";
+import type { AppDeps, Link, LocalResult, PublicPuzzle } from "../lib/types";
 import { mountHeader } from "./header";
 import {
   actionFromEvent,
@@ -28,7 +29,7 @@ import {
   type KbMode,
   type KeyAction,
 } from "./keyboard";
-import { syncWithServer } from "./sync";
+import { BAD_CODE_NOTICE, syncOnBoot } from "./sync";
 import { BASE, errorMessage, esc, link, showToast } from "./ui";
 
 interface PlaySlot extends Slot {
@@ -51,18 +52,13 @@ interface State {
   reveals: number;
   solved: boolean;
   solvedAt: string | null;
-  session: SessionInfo | null;
+  /** 引き継ぎコードの連携。あれば答え合わせ・ヒントをその記録帳に記録する */
+  link: Link | null;
 }
 
 export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps): Promise<void> {
-  const session = await mountHeader(header, deps, "today");
-  if (session) {
-    try {
-      await syncWithServer(deps, session);
-    } catch (e) {
-      showToast(`記録の同期に失敗しました: ${errorMessage(e)}`, true);
-    }
-  }
+  mountHeader(header, "today");
+  const bookLink = await syncOnBoot(deps);
 
   const param = new URLSearchParams(window.location.search).get("d");
   const requested = param && isDateKey(param) ? param : null;
@@ -73,13 +69,13 @@ export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps
       <p class="muted"><a href="${link("archive")}">過去の問題</a>から選べます。</p></div>`;
     return;
   }
-  const state = initState(res.date, requested === null, res.puzzle, session, deps);
+  const state = initState(res.date, requested === null, res.puzzle, bookLink, deps);
   const view = new PlayView(root, state, deps);
   view.render();
   if (state.isToday) watchForNewPuzzle(deps, state.date);
 }
 
-function initState(date: string, isToday: boolean, puzzle: PublicPuzzle, session: SessionInfo | null, deps: AppDeps): State {
+function initState(date: string, isToday: boolean, puzzle: PublicPuzzle, bookLink: Link | null, deps: AppDeps): State {
   const slots: PlaySlot[] = deriveSlots(puzzle.grid).map((s) => ({
     ...s,
     clue: puzzle.slots.find((p) => p.id === s.id)?.clue ?? "",
@@ -102,7 +98,7 @@ function initState(date: string, isToday: boolean, puzzle: PublicPuzzle, session
     reveals: 0,
     solved: false,
     solvedAt: null,
-    session,
+    link: bookLink,
   };
 
   // 完答済み（ローカル or 同期済みサーバー記録）ならその状態を復元
@@ -338,7 +334,7 @@ class PlayView {
     box.innerHTML = `<div class="card pad solved-panel">
       <h2>完成！ 🎉</h2>
       <p class="tnum">タイム ${fmtDuration(s.elapsedSec)} ／ 答え合わせ ${s.checks} 回${s.reveals ? ` ／ ヒント ${s.reveals} 文字` : ""}</p>
-      <p class="muted">${stats.currentStreak > 1 ? `🔥 ${stats.currentStreak} 日連続` : "明日も挑戦しよう"}${s.session ? "" : "　※ログインすると記録が端末をまたいで保存されます"}</p>
+      <p class="muted">${stats.currentStreak > 1 ? `🔥 ${stats.currentStreak} 日連続` : "明日も挑戦しよう"}${s.link ? "" : "　※マイページの引き継ぎコードで、端末をまたいで記録を残せます"}</p>
       <div class="play-actions">
         <button class="btn btn-primary" data-action="share">結果をコピー</button>
         <a class="btn" href="${link("archive")}">過去の問題へ</a>
@@ -740,6 +736,23 @@ class PlayView {
 
   // ---- サーバー呼び出し ----
 
+  /**
+   * 連携中ならコード付きで呼ぶ。コードが無効（BAD_CODE）なら連携を外し、コードなしで 1 回だけやり直す
+   * （答え合わせ・ヒントは記録帳がなくても使えるべき。端末の記録は消さない）
+   */
+  private async withLink<T>(call: (code: string | null) => Promise<T>): Promise<T> {
+    const code = this.s.link?.code ?? null;
+    try {
+      return await call(code);
+    } catch (e) {
+      if (!code || errorKey(e) !== "BAD_CODE") throw e;
+      clearLink(this.deps.storage);
+      this.s.link = null;
+      showToast(BAD_CODE_NOTICE, true);
+      return await call(null);
+    }
+  }
+
   private async check(): Promise<void> {
     const s = this.s;
     if (s.solved || this.busy) return;
@@ -749,7 +762,7 @@ class PlayView {
     }
     this.busy = true;
     try {
-      const r = await this.deps.api.checkGrid(s.date, s.cells.join(""), s.elapsedSec);
+      const r = await this.withLink((code) => this.deps.api.checkGrid(s.date, s.cells.join(""), s.elapsedSec, code));
       s.mask = Array.from(r.mask);
       s.checks = r.checks ?? s.checks + 1;
       if (r.solved) {
@@ -785,7 +798,7 @@ class PlayView {
     }
     this.busy = true;
     try {
-      const ch = Array.from(await this.deps.api.revealCell(s.date, cell))[0] ?? EMPTY;
+      const ch = Array.from(await this.withLink((code) => this.deps.api.revealCell(s.date, cell, code)))[0] ?? EMPTY;
       s.cells[cell] = ch;
       s.revealed.add(cell);
       if (s.mask) s.mask[cell] = "1";
@@ -801,7 +814,7 @@ class PlayView {
     }
   }
 
-  /** ローカル結果を更新（より良い記録のときだけ置換。ログイン時はサーバーも同時に記録済み） */
+  /** ローカル結果を更新（より良い記録のときだけ置換。連携中はサーバーも同時に記録済み） */
   private recordResult(correct: number, total: number, solved: boolean): void {
     const s = this.s;
     const candidate: LocalResult = {
@@ -813,7 +826,7 @@ class PlayView {
       reveals: s.reveals,
       durationSec: s.elapsedSec,
       solvedAt: solved ? s.solvedAt : null,
-      syncedTo: s.session ? [s.session.userId] : [],
+      syncedTo: s.link ? [s.link.bookId] : [],
     };
     const existing = readResults(this.deps.storage)[s.date];
     if (!existing || betterSolve(candidate, existing) || candidate.cells !== existing.cells) {

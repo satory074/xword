@@ -1,6 +1,6 @@
 // 端末保存（localStorage）の形と、同期のマージ順序。
 // キーはバージョン付き（majolica / mahjong-ime 方式）。betterSolve は SQL solve_better の鏡像。
-import type { KV, LocalResult, SolveRow } from "./types";
+import type { KV, Link, LocalResult, SolveRow } from "./types";
 
 export const RESULTS_KEY = "xword:results:v1";
 export const progressKey = (date: string): string => `xword:progress:v1:${date}`;
@@ -80,18 +80,47 @@ export function writeResult(kv: KV, date: string, result: LocalResult): void {
   writeResults(kv, map);
 }
 
-/** そのユーザーへ未同期の結果 */
-export function unsyncedFor(kv: KV, uid: string): [string, LocalResult][] {
-  return Object.entries(readResults(kv)).filter(([, r]) => !r.syncedTo.includes(uid));
+/** その記録帳へ未同期の結果 */
+export function unsyncedFor(kv: KV, bookId: string): [string, LocalResult][] {
+  return Object.entries(readResults(kv)).filter(([, r]) => !r.syncedTo.includes(bookId));
 }
 
-export function markSynced(kv: KV, uid: string, dates: string[]): void {
+export function markSynced(kv: KV, bookId: string, dates: string[]): void {
   const map = readResults(kv);
   for (const d of dates) {
     const r = map[d];
-    if (r && !r.syncedTo.includes(uid)) r.syncedTo = [...r.syncedTo, uid];
+    if (r && !r.syncedTo.includes(bookId)) r.syncedTo = [...r.syncedTo, bookId];
   }
   writeResults(kv, map);
+}
+
+/** サーバーの行を真実として端末の結果一覧へ反映（他端末の記録もここで取り込まれる。入力途中はローカルのまま） */
+export function applyServerRows(kv: KV, bookId: string, rows: SolveRow[]): void {
+  const map = readResults(kv);
+  for (const row of rows) map[row.puzzleDate] = resultFromRow(row, bookId);
+  writeResults(kv, map);
+}
+
+// ---- 引き継ぎコードの連携（xword:link:v1）。code は記録帳を読み書きできる鍵なので、共有テキスト等に混ぜない ----
+export const LINK_KEY = "xword:link:v1";
+
+export function readLink(kv: KV): Link | null {
+  const raw = kv.get(LINK_KEY);
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<Link>;
+    return typeof v.bookId === "string" && typeof v.code === "string" && v.code ? { bookId: v.bookId, code: v.code } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLink(kv: KV, link: Link): void {
+  kv.set(LINK_KEY, JSON.stringify(link));
+}
+
+export function clearLink(kv: KV): void {
+  kv.remove(LINK_KEY);
 }
 
 type Comparable = Pick<LocalResult, "solved" | "reveals" | "checks" | "correctCells" | "durationSec">;
@@ -111,7 +140,7 @@ export function betterSolve(a: Comparable, b: Comparable): boolean {
 }
 
 /** サーバー行 → ローカル結果（同期済みとして保持する） */
-export function resultFromRow(row: SolveRow, uid: string): LocalResult {
+export function resultFromRow(row: SolveRow, bookId: string): LocalResult {
   return {
     cells: row.cells,
     correctCells: row.correctCells,
@@ -121,7 +150,7 @@ export function resultFromRow(row: SolveRow, uid: string): LocalResult {
     reveals: row.reveals,
     durationSec: row.durationSec,
     solvedAt: row.solvedAt,
-    syncedTo: [uid],
+    syncedTo: [bookId],
   };
 }
 

@@ -1,5 +1,5 @@
 // Supabase クライアントのシングルトン（cookmaker と同じ）。
-// このモジュールは real.ts / auth.ts / api.ts からのみ import する
+// このモジュールは api.ts からのみ import する
 // （domtest はフェイク Api を注入するため、ここに依存しない）。
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
@@ -15,6 +15,9 @@ export function getSupabase(): SupabaseClient {
       "PUBLIC_SUPABASE_URL / PUBLIC_SUPABASE_ANON_KEY が未設定です。.env を用意してください（.env.example 参照）",
     );
   }
-  client = createClient(url, key);
+  // ログイン機能は持たない（Supabase Auth は使わない）。端末に認証トークンを書かせない
+  client = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  });
   return client;
 }

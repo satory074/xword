@@ -3,18 +3,12 @@ import { fmtDateJa, diffDays } from "../lib/date";
 import { readResults } from "../lib/storage";
 import type { AppDeps } from "../lib/types";
 import { mountHeader } from "./header";
-import { syncWithServer } from "./sync";
-import { errorMessage, esc, link, showToast } from "./ui";
+import { syncOnBoot } from "./sync";
+import { esc, link } from "./ui";
 
 export async function boot(root: HTMLElement, header: HTMLElement, deps: AppDeps): Promise<void> {
-  const session = await mountHeader(header, deps, "archive");
-  if (session) {
-    try {
-      await syncWithServer(deps, session);
-    } catch (e) {
-      showToast(`記録の同期に失敗しました: ${errorMessage(e)}`, true);
-    }
-  }
+  mountHeader(header, "archive");
+  await syncOnBoot(deps);
   root.innerHTML = `<p class="muted">読み込み中…</p>`;
   const list = await deps.api.listDates();
   const results = readResults(deps.storage);

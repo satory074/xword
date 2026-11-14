@@ -1,25 +1,38 @@
 // RPC が RAISE EXCEPTION で投げるエラーキー → 日本語メッセージ。
-// キーは supabase/migrations/002_rpc.sql・003_reveal_cell.sql と同期を保つこと。
+// キーは supabase/migrations/002_rpc.sql・003_reveal_cell.sql・005_transfer_code.sql と同期を保つこと。
 const MESSAGES: Record<string, string> = {
-  AUTH_REQUIRED: "ログインが必要です",
   PUZZLE_NOT_AVAILABLE: "その日の問題はまだ公開されていません",
   PUZZLE_NOT_FOUND: "問題が見つかりません",
   INVALID_CELLS: "入力の形式が不正です（ページを再読み込みしてください）",
   INVALID_CELL: "そのマスにはヒントを出せません",
   CHECK_LIMIT: "この問題の答え合わせ回数が上限に達しました",
   TOO_MANY_ITEMS: "同期する件数が多すぎます",
+  BAD_CODE: "引き継ぎコードが正しくありません",
+  BUSY: "混み合っています。時間をおいてもう一度お試しください",
 };
 
-/** 生のエラー文字列からエラーキーを探して日本語化。未知なら原文を返す */
-export function apiErrorMessage(raw: string): string {
-  for (const [key, msg] of Object.entries(MESSAGES)) {
-    if (raw.includes(key)) return msg;
+function findKey(raw: string): string | null {
+  for (const key of Object.keys(MESSAGES)) if (raw.includes(key)) return key;
+  return null;
+}
+
+/** 日本語化したメッセージと、元のエラーキーを両方持つ（画面は message、分岐は key で行う） */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly key: string | null,
+  ) {
+    super(message);
   }
-  return `エラーが発生しました: ${raw}`;
+}
+
+/** 生のエラー文字列 → ApiError（未知のキーは原文つきの汎用メッセージ） */
+export function toApiError(raw: string): ApiError {
+  const key = findKey(raw);
+  return new ApiError(key ? MESSAGES[key]! : `エラーが発生しました: ${raw}`, key);
 }
 
 export function errorKey(e: unknown): string | null {
-  const raw = e instanceof Error ? e.message : String(e);
-  for (const key of Object.keys(MESSAGES)) if (raw.includes(key)) return key;
-  return null;
+  if (e instanceof ApiError) return e.key;
+  return findKey(e instanceof Error ? e.message : String(e));
 }

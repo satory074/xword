@@ -28,7 +28,7 @@ export interface CheckResult {
   correct: number;
   total: number;
   solved: boolean;
-  /** ログイン中のみ: サーバーに記録された累計チェック回数 */
+  /** 連携中のみ: サーバーに記録された累計チェック回数 */
   checks: number | null;
 }
 
@@ -43,7 +43,7 @@ export interface LocalResult {
   durationSec: number;
   /** ISO 8601 */
   solvedAt: string | null;
-  /** 同期済みのユーザー id 一覧 */
+  /** 同期済みの記録帳 id 一覧 */
   syncedTo: string[];
 }
 
@@ -88,25 +88,30 @@ export interface DateList {
 export interface Api {
   getPuzzle(date: string | null): Promise<PuzzleResponse>;
   listDates(): Promise<DateList>;
-  checkGrid(date: string, cells: string, durationSec: number): Promise<CheckResult>;
-  /** ヒント: 盤面 index（0〜48）の白マス 1 文字を返す（RPC reveal_cell） */
-  revealCell(date: string, cell: number): Promise<string>;
-  syncResults(items: SyncItem[]): Promise<SolveRow[]>;
-  fetchMySolves(): Promise<SolveRow[]>;
+  /** code があればその記録帳に記録する。null なら採点だけ（何も記録しない） */
+  checkGrid(date: string, cells: string, durationSec: number, code: string | null): Promise<CheckResult>;
+  /** ヒント: 盤面 index（0〜48）の白マス 1 文字を返す（RPC reveal_cell）。code があれば reveals を記録 */
+  revealCell(date: string, cell: number, code: string | null): Promise<string>;
+  /** 新しい記録帳を作り、端末の記録を取り込む（RPC create_book） */
+  createBook(items: SyncItem[]): Promise<BookSync>;
+  /** コードの記録帳へ端末の記録を合流し、確定した全行を返す（RPC sync_results）。コード入力と起動時の同期を兼ねる */
+  syncResults(code: string, items: SyncItem[]): Promise<BookSync>;
+  /** 新しいコードを返す。古いコードは使えなくなる */
+  rotateCode(code: string): Promise<string>;
+  deleteBook(code: string): Promise<void>;
 }
 
-export interface SessionInfo {
-  userId: string;
-  displayName: string;
-  avatarUrl: string | null;
+/** 記録帳との同期結果。code はサーバーが正規化したもの（端末にはこれを保存する） */
+export interface BookSync {
+  bookId: string;
+  code: string;
+  solves: SolveRow[];
 }
 
-export interface AuthCtl {
-  getSession(): Promise<SessionInfo | null>;
-  signIn(): Promise<void>;
-  signOut(): Promise<void>;
-  /** 戻り値は unsubscribe */
-  onChange(cb: (s: SessionInfo | null) => void): () => void;
+/** この端末が連携している記録帳（localStorage の xword:link:v1）。code は記録帳を読み書きできる鍵 */
+export interface Link {
+  bookId: string;
+  code: string;
 }
 
 /** localStorage の抽象（domtest はメモリ実装を注入） */
@@ -119,7 +124,6 @@ export interface KV {
 /** boot に注入する依存一式 */
 export interface AppDeps {
   api: Api;
-  auth: AuthCtl;
   storage: KV;
   now(): number;
 }
