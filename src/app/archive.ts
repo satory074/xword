@@ -1,24 +1,54 @@
-// 過去の問題一覧。公開済みの日付と自分の記録（✅ 完答 / ◐ 途中 / —）。
-import { fmtDateJa, diffDays } from "../lib/date";
+// 過去の問題一覧。公開済みの日付を月ごとに並べ、自分の記録（完答・途中・未挑戦）を記号と文字で添える。
+import { fmtDateJa, fmtDuration, diffDays } from "../lib/date";
 import { readResults } from "../lib/storage";
-import type { AppDeps } from "../lib/types";
+import type { AppDeps, LocalResult } from "../lib/types";
 import { syncOnBoot } from "./sync";
 import { esc, link } from "./ui";
 
+/** 管理者の端末だけに在庫警告を出す（localStorage に xword:admin=1 を手で入れる）。一般の閲覧者には見せない */
+const ADMIN_KEY = "xword:admin";
+
+function statusHtml(r: LocalResult | undefined): string {
+  if (r?.solved) {
+    const hint = r.reveals > 0 ? `・ヒント ${r.reveals}` : "";
+    return `<span class="archive-status is-solved"><span aria-hidden="true">✓</span> 完答${hint}<span class="tnum archive-time">${fmtDuration(r.durationSec)}</span></span>`;
+  }
+  if (r) return `<span class="archive-status is-partial"><span aria-hidden="true">◐</span> 途中 <span class="tnum">${r.correctCells}/${r.totalCells}</span></span>`;
+  return `<span class="archive-status">未挑戦</span>`;
+}
+
 export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   await syncOnBoot(deps);
-  root.innerHTML = `<p class="muted">読み込み中…</p>`;
+  root.innerHTML = `<h1>過去の問題</h1><p class="muted">読み込み中…</p>`;
   const list = await deps.api.listDates();
   const results = readResults(deps.storage);
-  const rows = list.dates
-    .map((d) => {
-      const r = results[d];
-      const status = r?.solved ? (r.reveals > 0 ? "✅ 完答（ヒントあり）" : "✅ 完答") : r ? `◐ ${r.correctCells}/${r.totalCells}` : "—";
-      return `<li><a href="${link("")}?d=${d}">${esc(fmtDateJa(d))}</a><span class="archive-status">${status}</span></li>`;
+
+  // 月ごとにまとめる（並びはサーバーの返した順のまま）
+  const months = new Map<string, string[]>();
+  for (const d of list.dates) {
+    const m = d.slice(0, 7);
+    months.set(m, [...(months.get(m) ?? []), d]);
+  }
+  const sections = [...months.entries()]
+    .map(([m, dates]) => {
+      const [y, mo] = m.split("-").map(Number);
+      const rows = dates
+        .map((d) => {
+          const label = fmtDateJa(d).replace(/^\d+年/, "");
+          const today = d === list.today ? `<span class="archive-today">今日</span>` : "";
+          return `<li><a href="${link("")}?d=${d}">${esc(label)}</a>${today}${statusHtml(results[d])}</li>`;
+        })
+        .join("");
+      // list-style: none の ul は Safari がリストとして読まないので role="list" を付ける
+      return `<section class="archive-month"><h2>${y}年${mo}月</h2><ul class="archive-list" role="list">${rows}</ul></section>`;
     })
     .join("");
+
   const remaining = list.latest ? diffDays(list.today, list.latest) : -1;
-  const stock = remaining < 7 ? `<p class="muted">※ 問題の在庫が残り ${Math.max(remaining, 0)} 日分です（管理者向け: gen → push で補充）</p>` : "";
+  const stock =
+    deps.storage.get(ADMIN_KEY) === "1" && remaining < 7
+      ? `<p class="muted">※ 問題の在庫が残り ${Math.max(remaining, 0)} 日分です（gen → push で補充）</p>`
+      : "";
   root.innerHTML = `<div class="archive"><h1>過去の問題</h1>
-    ${rows ? `<ul class="archive-list">${rows}</ul>` : `<p class="muted">まだ問題がありません。</p>`}${stock}</div>`;
+    ${sections || `<p class="muted">まだ問題がありません。</p>`}${stock}</div>`;
 }

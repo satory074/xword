@@ -115,6 +115,56 @@ export function closeDialog(d: HTMLDialogElement, returnValue = ""): void {
   }
 }
 
+export interface ConfirmOptions {
+  title: string;
+  body: string;
+  ok: string;
+  danger?: boolean;
+}
+
+/**
+ * 確認ダイアログ（取り消せない・影響の大きい操作の前だけに使う）。押されたら true、やめる・Esc なら false。
+ * ダイアログは body 直下に 1 つだけ置く（ページが root を描き直しても消えない）
+ */
+export function confirmAction(o: ConfirmOptions): Promise<boolean> {
+  let d = document.getElementById("xw-confirm") as HTMLDialogElement | null;
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "xw-confirm";
+    d.className = "dialog";
+    d.setAttribute("aria-labelledby", "xw-confirm-title");
+    document.body.appendChild(d);
+  }
+  d.innerHTML = `<h2 id="xw-confirm-title">${esc(o.title)}</h2>
+    <p>${esc(o.body)}</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" data-confirm="no">やめる</button>
+      <button type="button" class="btn ${o.danger ? "btn-danger" : "btn-primary"}" data-confirm="yes">${esc(o.ok)}</button>
+    </div>`;
+  const dialog = d;
+  return new Promise((resolve) => {
+    const done = (yes: boolean) => {
+      dialog.removeEventListener("click", onClick);
+      dialog.removeEventListener("cancel", onCancel);
+      closeDialog(dialog);
+      resolve(yes);
+    };
+    const onClick = (ev: Event) => {
+      const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-confirm]");
+      if (b) done(b.dataset.confirm === "yes");
+    };
+    const onCancel = (ev: Event) => {
+      ev.preventDefault();
+      done(false);
+    };
+    dialog.addEventListener("click", onClick);
+    dialog.addEventListener("cancel", onCancel);
+    openDialog(dialog);
+    // 既定のフォーカスは「やめる」（取り消せない操作をうっかり Enter で確定しない）
+    dialog.querySelector<HTMLElement>('[data-confirm="no"]')?.focus();
+  });
+}
+
 /** popover 属性が使えるか（iOS Safari は 18.3 から） */
 export function supportsPopover(): boolean {
   return typeof HTMLElement !== "undefined" && Object.hasOwn(HTMLElement.prototype, "popover");

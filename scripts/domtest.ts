@@ -6,7 +6,7 @@
 //            「入力を消す」は確認で「消す」を押すまで盤面を変えない
 //           ⑥矢印は黒マスを飛ばして盤面を動き、語の外では未選択。Enter 1 回目でそのマスの語を選び、2 回目以降で縦横を切り替える
 //           ⑦引き継ぎコードが無効（BAD_CODE）になったら連携だけ外れ、端末の記録は消えず、答え合わせはコードなしで続く
-//           ⑧マイページの発行で端末の記録が全部預けられ、削除は 2 回押しでだけ実行され、端末の記録は残る
+//           ⑧マイページの発行で端末の記録が全部預けられ、削除は確認ダイアログで「削除する」を押したときだけ実行され、端末の記録は残る
 import { JSDOM } from "jsdom";
 import { loadBank, type WordEntry } from "../src/lib/bank";
 import { cellIndex, deriveSlots, scoreCells } from "../src/lib/grid";
@@ -380,7 +380,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   console.log("[arrows] OK");
 }
 
-// ---- ⑧ マイページ: 発行で端末の記録を全部預けてコードを保存。削除は 2 回押しでだけ実行し、端末の記録は残す ----
+// ---- ⑧ マイページ: 発行で端末の記録を全部預けてコードを保存。削除は確認ダイアログで「削除する」を押したときだけ実行し、端末の記録は残す ----
 {
   const kv: KV = memoryKV();
   writeResult(kv, DATE, {
@@ -408,10 +408,16 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   assert(created.length === 1 && created[0]!.length === 1 && created[0]![0]!.date === DATE, "発行で端末の記録が全部送られる");
   assert(readLink(kv)?.code === "ABCDEFGHJKMNPQRS", "コードが端末に保存される");
   assert(dom.root.querySelector('[data-role="code"]')!.textContent === "ABCD-EFGH-JKMN-PQRS", "発行直後はコードを区切って表示");
+  const doc = dom.root.ownerDocument;
   await press("delete");
-  assert(deleted === 0 && readLink(kv) !== null, "削除は 1 回目では実行しない");
+  assert(deleted === 0 && readLink(kv) !== null, "削除ボタンを押しただけでは実行しない（確認が出る）");
+  doc.querySelector<HTMLElement>('#xw-confirm [data-confirm="no"]')!.click();
+  await tick();
+  assert(deleted === 0 && readLink(kv) !== null, "確認で「やめる」なら実行しない");
   await press("delete");
-  assert(deleted === 1 && readLink(kv) === null, "2 回目で削除し、連携を外す");
+  doc.querySelector<HTMLElement>('#xw-confirm [data-confirm="yes"]')!.click();
+  await tick();
+  assert(deleted === 1 && readLink(kv) === null, "確認で「削除する」を押すと削除し、連携を外す");
   assert(readResults(kv)[DATE]?.solved === true, "サーバーを削除しても端末の記録は残る");
   console.log("[mypage] OK");
 }
