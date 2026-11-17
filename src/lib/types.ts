@@ -99,6 +99,47 @@ export interface Api {
   /** 新しいコードを返す。古いコードは使えなくなる */
   rotateCode(code: string): Promise<string>;
   deleteBook(code: string): Promise<void>;
+  /** 今日の問題を開いた（ランキングの時計の始まり。RPC open_puzzle。今日以外の日付はサーバーが無視する） */
+  openPuzzle(date: string, code: string): Promise<OpenResult>;
+  /** その日のランキング（RPC get_ranking。date が null なら今日）。code があれば自分の行（me）も返る */
+  getRanking(date: string | null, code: string | null): Promise<Ranking>;
+  /** ランキングの名前を付ける・変える・消す（null）。サーバーが正規化した名前（または null）を返す */
+  setRankingName(code: string, name: string | null): Promise<string | null>;
+}
+
+/** open_puzzle の結果。opened: 今日の時計が動いている / named: ランキングの名前がある（＝参加中） */
+export interface OpenResult {
+  opened: boolean;
+  named: boolean;
+}
+
+/** ランキングの 1 行。sec はサーバーが測ったタイム（その日に最初に開いた時刻から完答まで。一時停止しても止まらない） */
+export interface RankingRow {
+  rank: number;
+  name: string;
+  sec: number;
+  reveals: number;
+  checks: number;
+  /** ISO 8601 */
+  solvedAt: string;
+}
+
+/** 自分（コードの記録帳）の状態。name が null なら未参加。entry はその日に載っていれば自分の行 */
+export interface RankingMe {
+  name: string | null;
+  entry: RankingRow | null;
+}
+
+export interface Ranking {
+  date: string;
+  /** サーバーが決めた JST 今日 */
+  today: string;
+  /** その日に載っている人数 */
+  total: number;
+  /** 上位 50 件まで */
+  rows: RankingRow[];
+  /** コードを渡したときだけ */
+  me: RankingMe | null;
 }
 
 /** 記録帳との同期結果。code はサーバーが正規化したもの（端末にはこれを保存する） */

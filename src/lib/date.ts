@@ -43,6 +43,19 @@ export function fmtDuration(sec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
+/** ランキングのタイム。1 時間未満は fmtDuration と同じ（'4:08'）、以上は '1:02:05' */
+export function fmtRankTime(sec: number): string {
+  if (sec < 3600) return fmtDuration(sec);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  return `${h}:${String(m).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+/** ISO 8601 → JST の時刻 'HH:MM' */
+export function fmtJstClock(iso: string): string {
+  return new Date(Date.parse(iso) + JST_OFFSET_MS).toISOString().slice(11, 16);
+}
+
 /** 次の JST 0:00（＝次の問題が出る時刻）までのミリ秒 */
 export function msUntilNextJstMidnight(epochMs: number): number {
   return keyToEpoch(addDays(jstDateKey(epochMs), 1)) - epochMs;

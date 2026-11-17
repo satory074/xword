@@ -1,6 +1,6 @@
 # xword
 
-毎日 1 問、7×7 のカタカナクロスワード。ログインは無い。記録（完答日数・連続日数）は端末に残り、マイページで「引き継ぎコード」を発行すると端末をまたいで残せる（メールアドレスや名前は預からない）。
+毎日 1 問、7×7 のカタカナクロスワード。ログインは無い。記録（完答日数・連続日数）は端末に残り、マイページで「引き継ぎコード」を発行すると端末をまたいで残せる（メールアドレスは預からない。名前はランキングに参加する人だけが任意で付ける）。
 
 - 本番: https://satory074.github.io/xword/
 - スタック: Astro 5 + Tailwind v4 + TypeScript（GitHub Pages 静的ホスティング）＋ Supabase（Postgres のみ。Auth は使わない）
@@ -34,18 +34,27 @@ npm run push                              # 未来日の問題を Supabase に�
 - コードは記録帳を読み書きできる鍵。作り直し（`rotate_code`）で古いコードは `BAD_CODE` になる。`BAD_CODE` を受けた端末は連携だけ外し、端末の記録は消さない
 - Supabase Auth の新規登録はダッシュボードで止めてある（下の「セットアップ」）。テーブルは anon / authenticated から一切触れず、読み書きは SECURITY DEFINER の RPC だけ
 
+**ランキング**（`006_ranking.sql`。冒頭に最新の「誰が何をできるか」の表）。日ごとの表を誰でも見られる（`ranking` ページ）。
+- 載るのは、マイページで**名前を付けた**記録帳が、**その日のうちに**コード付きで今日の問題を開き、コード付きの `check_grid` で**初めて**完答した記録だけ。過去の問題・端末からの取り込み（`sync_results` / `create_book`）・30 秒未満（`ranking_min_sec()`）は載らない
+- **タイムはサーバーが測る**: 連携中の端末が今日の問題を開くと `open_puzzle` が「最初に開いた時刻」を 1 回だけ残し（`puzzle_opens`）、完答した瞬間に `check_grid` がその差と、その時点のヒント数・答え合わせ数を `ranking_entries` に写す（以後変わらない。トリガーで変更を拒否）。一時停止しても止まらない。朝に開いて夜に解くと半日がタイムになる（承知の上の仕様）
+- 並び: ヒントが少ない → 答え合わせが少ない → タイムが短い → 先に解いた（`solve_better` / `betterSolve` と同じ順の 3 つ目の写し）。上位 50 件＋自分の行（`get_ranking` は記録帳 id・コード・ハッシュを返さない）
+- 名前は自由入力（1〜12 文字、ひらがな・カタカナ・漢字・英数字・ー・々）。検査はサーバーだけ（`normalize_ranking_name`）。NG 語は `fold_name`（NFKC・ひらがな→カタカナ・小書き→大書き・ー除去）でそろえて部分一致（`ng_hit`）。一覧は `../xword-private/ng_words.txt` にだけ置く。同じ名前は許す。名前を変える・消すと全部の日に効く
+- **防げないこと**: 問題は誰でも見られるので、コードなし（シークレットウィンドウ等）で先に解いてから打ち込めば短いタイムが作れる。コードなしのヒントは数えられず、今日の未完答の行のヒント数は `sync_results` で下げられる。ランキングは「ゆるい自己申告」と割り切り、荒らしは下の「運用」の SQL で外す
+
 ```
 src/lib/    純 TS（DOM・supabase 依存なし）: kana（正規化）/ romaji（ローマ字→カナ）/ grid（盤面・採点）/ bank（語彙索引）/ rng / date（JST）
             storage（端末保存・記録の優劣）/ stats（連続日数）/ share / errors / types（Api I/F = 境界）
 src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ ui（通知・確認ダイアログ・dialog/popover の代替）
             puzzle（盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ sync（引き継ぎコードの発行・入力・同期）/ archive / mypage
-src/pages/  index（今日 / ?d=YYYY-MM-DD）/ archive / mypage
+            / ranking（日ごとのランキング）
+src/pages/  index（今日 / ?d=YYYY-MM-DD）/ archive / ranking（?d=YYYY-MM-DD）/ mypage
 scripts/    gen.ts（生成 CLI）/ gen/{fill,lint,level,history,generate,preview,bankio}.ts / push.ts / stress.ts / bankstats.ts / wiki.ts
-            smoketest.ts / domtest.ts / sqltest.ts（005 の「誰が何をできるか」を PGlite で検査）
+            smoketest.ts / domtest.ts / sqltest.ts（005・006 の「誰が何をできるか」とランキングの条件を PGlite で検査）
 data/templates/7x7.json   黒マステンプレート（7 種とその転置・反転のうち、実語彙で埋まることを確認した変種のみ）
 supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガー）/ 002_rpc.sql（RPC・権限）/ 003_reveal_cell.sql（1 文字ヒント）/ 004_drop_reveal_slot.sql
-                          / 005_transfer_code.sql（ログイン廃止・引き継ぎコード。誰が何をできるかは冒頭の表）
-../xword-private/         words/*.json（語彙バンク）・out/（生成結果、解答入り。難語の間隔反復の履歴でもある）← 公開しない
+                          / 005_transfer_code.sql（ログイン廃止・引き継ぎコード）/ 006_ranking.sql（ランキング。誰が何をできるかの最新の表は冒頭）
+../xword-private/         words/*.json（語彙バンク）・out/（生成結果、解答入り。難語の間隔反復の履歴でもある）
+                          ・ng_words.txt（ランキング名の NG 語）← 公開しない
 ```
 
 ### 入力（PC のキーボード・スマホの OS キーボード・50 音パネル）
@@ -104,7 +113,8 @@ supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガ�
 1. https://supabase.com で新規プロジェクト作成（リージョン ap-northeast-1）
 2. **ログインを全部止める**（Supabase Auth は使わない。止めないとメールでの新規登録が既定で開いていて、誰でも任意のメールアドレスで利用者を作れる）
    - Authentication > Sign In / Providers: 「Allow new users to sign up」を OFF、Email プロバイダも OFF（Google・匿名も OFF のまま）
-3. SQL Editor で **順番に** 実行: `supabase/migrations/001_schema.sql` → `002` → `003` → `004` → `005`
+3. SQL Editor で **順番に** 実行: `supabase/migrations/001_schema.sql` → `002` → `003` → `004` → `005` → `006`
+4. **006 の直後に** NG 語を入れる（入れるまでは名前の NG 検査が空）: `npm run push -- --ng --sql > ../xword-private/ng_words.sql` → SQL Editor に貼って実行（一覧が会話の記録に残らないよう MCP では流さない）。最後の `select` で件数を確認
 
 ### 2. ローカル
 
@@ -137,6 +147,18 @@ curl -s "$U/rest/v1/solves?select=*" "${H[@]}"                                  
 curl -s "$U/rest/v1/rpc/book_for" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'          # → 権限なし（内部関数）
 curl -s "$U/rest/v1/rpc/sync_results" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'      # → BAD_CODE
 curl -s "$U/rest/v1/rpc/get_puzzle" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"}'              # → PUZZLE_NOT_AVAILABLE
+# ランキング（006）
+curl -s "$U/rest/v1/puzzle_opens?select=*" "${H[@]}"                                            # → 42501
+curl -s "$U/rest/v1/ranking_entries?select=*" "${H[@]}"                                         # → 42501
+curl -s "$U/rest/v1/ng_words?select=*" "${H[@]}"                                                # → 42501（NG 語の一覧は見えない）
+curl -s "$U/rest/v1/record_books?select=display_name,ranking_banned" "${H[@]}"                  # → 42501
+curl -s -X PATCH "$U/rest/v1/record_books?ranking_banned=eq.true" "${H[@]}" -d '{"ranking_banned":false}'   # → 42501
+curl -s "$U/rest/v1/rpc/ng_hit" -X POST "${H[@]}" -d '{"p":"x"}'                                 # → 権限なし（内部関数）
+curl -s "$U/rest/v1/rpc/fold_name" -X POST "${H[@]}" -d '{"p":"x"}'                              # → 権限なし（内部関数）
+curl -s "$U/rest/v1/rpc/open_puzzle" -X POST "${H[@]}" -d "{\"p_date\":\"$(TZ=Asia/Tokyo date +%F)\",\"p_code\":\"0000000000000000\"}"   # → BAD_CODE
+curl -s "$U/rest/v1/rpc/set_ranking_name" -X POST "${H[@]}" -d '{"p_code":"0000000000000000","p_name":"テスト"}'   # → BAD_CODE
+curl -s "$U/rest/v1/rpc/get_ranking" -X POST "${H[@]}" -d '{}'                                   # → date/today/total/rows/me:null だけ（id・ハッシュなし）
+curl -s "$U/rest/v1/rpc/get_ranking" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"}'              # → PUZZLE_NOT_AVAILABLE
 ```
 
 ## 運用
@@ -146,3 +168,16 @@ curl -s "$U/rest/v1/rpc/get_puzzle" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"
 - 公開済み（JST 今日以前）の問題は解答を変更できない（DB トリガー）。カギの文言だけなら `gen --force` → `push --force` で差し替え可
 - `../xword-private/` を失うと語彙とクールダウン履歴を失う。private リポに必ず push する
 - 語彙を増やすときは `words/*.json` に追記 → `npm run bankstats` で lint と偏りを確認
+- **ランキングの荒らし**（SQL Editor で。同じ名前があり得るので、日付とタイムで見分けてから id で操作する）:
+  ```sql
+  -- 探す
+  select b.id, b.display_name, r.puzzle_date, r.sec, r.reveals, r.checks, r.solved_at
+  from record_books b join ranking_entries r on r.book_id = b.id
+  where b.display_name = 'その名前' order by r.puzzle_date desc;
+  update record_books set display_name = null where id = '<id>';      -- 名前を消す（全部の日から外れる。付け直せばまた載る）
+  update record_books set ranking_banned = true where id = '<id>';    -- 掲載停止（名前を付け直しても載らない）
+  delete from ranking_entries where book_id = '<id>' and puzzle_date = '<日付>';   -- 1 日分だけ外す
+  -- NG 語を足したら、既にある名前を洗い出す
+  select id, display_name from record_books where ng_hit(display_name);
+  ```
+- ランキングを戻すとき: フロントを revert して push → SQL Editor で `005_transfer_code.sql` の `check_grid` の定義（`create or replace function check_grid` から `$$;` まで）だけを流す（ランキングへの書き込みが止まる。表は残してよい）

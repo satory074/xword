@@ -8,20 +8,21 @@ Astro 5, Tailwind v4, TypeScript, GitHub Pages 静的サイト ＋ Supabase（Po
 
 ```bash
 npm run dev / build / typecheck
-npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるかを検査）
+npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるか・ランキングに載る条件を検査）
 npm run gen -- --date YYYY-MM-DD --days N [--force] [--mix 24/48/28] [--new 2] [--review 2]   # 問題生成 → ../xword-private/out/
-npm run push        # Supabase へ登録（.env の SUPABASE_SERVICE_ROLE_KEY）
+npm run push        # Supabase へ登録（.env の SUPABASE_SERVICE_ROLE_KEY）。--sql は接続せず SQL を書き出す
+npm run push -- --ng --sql > ../xword-private/ng_words.sql   # ランキング名の NG 語を入れ替える SQL（SQL Editor で流す。MCP には流さない）
 npm run stress / bankstats                  # stress は新出/復習の実績と 3〜7 日復習の命中率、bankstats はカギの網羅率・難語在庫・頻出語も出す
 npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数を ../xword-private/wiki/ にキャッシュ（カギ執筆の裏取り）
 ```
 
-**アーキテクチャ**: **解答はサーバー側にしかない**。`puzzles` に select ポリシーを作らず、`get_puzzle` RPC が JST 今日以前の spec だけ返す。答え合わせは `check_grid` RPC で採点、ヒントは `reveal_cell`（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。記録はまず localStorage。**ログインは無く、端末の引き継ぎは「引き継ぎコード」**（`005_transfer_code.sql`。冒頭に「誰が何をできるか」の表）: マイページで `create_book` が記録帳を作ってコードを返し、別端末は `sync_results(code, items)` で合流。連携中は `check_grid`/`reveal_cell` にコードを付けて記録する。`src/lib/`（純 TS、相対 import、DOM/supabase 禁止）→ `src/app/`（DOM 層。`real.ts` が実依存を注入、domtest はフェイク注入）→ `src/pages/` 殻。詳細は README。
+**アーキテクチャ**: **解答はサーバー側にしかない**。`puzzles` に select ポリシーを作らず、`get_puzzle` RPC が JST 今日以前の spec だけ返す。答え合わせは `check_grid` RPC で採点、ヒントは `reveal_cell`（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。記録はまず localStorage。**ログインは無く、端末の引き継ぎは「引き継ぎコード」**（`005_transfer_code.sql`。冒頭に「誰が何をできるか」の表）: マイページで `create_book` が記録帳を作ってコードを返し、別端末は `sync_results(code, items)` で合流。連携中は `check_grid`/`reveal_cell` にコードを付けて記録する。**ランキング**は `006_ranking.sql`（冒頭に最新の「誰が何をできるか」）: 名前を付けた記録帳の「今日開いて（`open_puzzle`）、その日のうちにコード付きで初めて完答」した記録を、`check_grid` が `ranking_entries` に写す（タイムはサーバー計測）。`src/lib/`（純 TS、相対 import、DOM/supabase 禁止）→ `src/app/`（DOM 層。`real.ts` が実依存を注入、domtest はフェイク注入）→ `src/pages/` 殻。詳細は README。
 
-**語彙バンクと生成結果は `../xword-private/`（非公開リポ）**。公開リポに置くとカギ→答えが grep できる。`out/*.json` は解答入りで、削除しない（語のクールダウン履歴）。
+**語彙バンク・生成結果・ランキング名の NG 語（`ng_words.txt`）は `../xword-private/`（非公開リポ）**。公開リポに置くとカギ→答えが grep できる。`out/*.json` は解答入りで、削除しない（語のクールダウン履歴）。
 
 **Gotcha**:
 - カナの変換表（小書き→大書き、長音の揺れ）は `src/lib/kana.ts` と `002_rpc.sql` の `translate()` の**二重管理**。smoketest 2 が文字単位で突き合わせる。変更は両方同時に
-- `scoreCells`（grid.ts）と `score_cells`（SQL）、`betterSolve`（storage.ts）と `solve_better`（SQL）も鏡像。順序を変えるときは両方
+- `scoreCells`（grid.ts）と `score_cells`（SQL）、`betterSolve`（storage.ts）と `solve_better`（SQL）も鏡像。順序を変えるときは両方。ランキングの並び（006 `get_ranking` の `order by reveals, checks, sec, solved_at`）は 3 つ目の写し
 - 盤面・解答は 49 文字の行優先文字列（`#` 黒 / `_` 空欄 / カナ）。テンプレートは `data/templates/7x7.json` に変種（転置・反転）も明示的に列挙し、読み込み時に `validateTemplate` で再検証する。反転で語頭マスの位置が変わると実語彙で埋まらない変種があるので自動生成しない
 - 公開済み問題の solution/answers は DB トリガーで変更不可。`push` は今日以前を `--force` なしで拒否、`solves` がある日は `--force` でも拒否
 - 二重解 lint は warning のみ（片方向にしか属さないマスがある語は構造的に別候補が必ずある）。preview.html で目視する
@@ -42,6 +43,12 @@ npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数
 - Supabase 無料枠は 1 週間無アクセスで停止 → `.github/workflows/keepalive.yml` が毎日 RPC を叩く
 - **引き継ぎコードは鍵**（16 文字 Crockford base32 = 80 bit）。DB には `sha256` だけを置き、平文を保存する列を作らない。生成も正規化（O→0、I/L→1、区切り除去）も**サーバーだけ**で行い、TS 側に鏡像を作らない（`sync_results` が正規化済みのコードを返し、端末はそれを `xword:link:v1` に保存）。共有テキストやログにコードを混ぜない
 - `BAD_CODE`（別端末で作り直し・削除）を受けたら連携だけ外す。**端末の記録は消さない**。答え合わせ・ヒントはコードなしで 1 回やり直す（`puzzle.ts` の `withLink`）
-- 005 で表・RPC を足したら `scripts/sqltest.ts` の不変条件も直す。Supabase は public の表・関数に anon/authenticated の全権限を既定で付けるので、内部関数は `revoke execute`、表は `revoke all` を必ず書く（sqltest のスタブも同じ既定権限にしてある）
+- 005/006 で表・RPC を足したら `scripts/sqltest.ts` の不変条件も直す。Supabase は public の表・関数に anon/authenticated の全権限を既定で付けるので、内部関数は `revoke execute`、表は `revoke all` を必ず書く（sqltest のスタブも同じ既定権限にしてある）
 - Supabase Auth の新規登録はダッシュボードで止める（既定ではメール登録が開いている）。`/auth/v1/settings` の `disable_signup:true` で確認
+- **ランキング**（006）:
+  - `ranking_entries` は完答した瞬間の写しで**書いたら変えない**（トリガー。直すなら delete）。名前の変更・削除・掲載停止（`record_books.display_name` / `ranking_banned`）は全部の日に効く
+  - 時計は「今日の問題をコード付きで最初に開いた時刻」から。**一時停止しても止まらない**（盤面ページの注記「ランキングの時計は止まりません」を消さない）。`open_puzzle` は日付を明示して渡し、今日以外はサーバーが黙って無視する
+  - 名前の検査（文字種・1〜12 文字・NG 語）は **SQL だけ**（`normalize_ranking_name` / `ng_hit` / `fold_name`）。TS に鏡像を作らない。マイページは入力をそのまま送り、返ってきた正規化済みの名前を出す
+  - NG 語の本物の一覧は非公開リポだけ。sqltest はテスト用の語を自分で入れる（CI に private は無い）
+  - 防げない: コードなしで先に解いてから打ち込む・ヒント数を `sync_results` で下げる。「ゆるい自己申告」として README の運用 SQL で外す
 - RPC のエラーは `api.ts` が `ApiError`（日本語 message ＋ 元の key）にして投げる。分岐は `errorKey(e)` で key を見る（message は日本語化済みなので文字列一致では判定できない）

@@ -8,6 +8,8 @@ export const PRIVATE_DIR = resolve(process.cwd(), "../xword-private");
 export const DEFAULT_BANK_DIR = join(PRIVATE_DIR, "words");
 export const DEFAULT_OUT_DIR = join(PRIVATE_DIR, "out");
 export const DEFAULT_WIKI_DIR = join(PRIVATE_DIR, "wiki");
+/** ランキング名の NG 語（1 行 1 語、# 以降はコメント）。公開リポには置かない */
+export const NG_WORDS_FILE = join(PRIVATE_DIR, "ng_words.txt");
 export const TEMPLATES_PATH = resolve(process.cwd(), "data/templates/7x7.json");
 
 const KNOWN_KEYS = new Set(["kana", "surface", "category", "difficulty", "clues", "clues2", "clues3", "note"]);

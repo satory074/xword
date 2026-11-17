@@ -1,7 +1,7 @@
 // Api インターフェース（src/lib/types.ts）の Supabase 実装。
 // snake_case ⇔ camelCase の変換とエラーの日本語化はここで完結させる。
 import { toApiError } from "../lib/errors";
-import type { Api, BookSync, CheckResult, DateList, PublicPuzzle, PuzzleResponse, SolveRow, SyncItem } from "../lib/types";
+import type { Api, BookSync, CheckResult, DateList, OpenResult, PublicPuzzle, PuzzleResponse, Ranking, RankingRow, SolveRow, SyncItem } from "../lib/types";
 import { getSupabase } from "./supabase";
 
 function fail(error: { message: string }): never {
@@ -29,6 +29,17 @@ function mapSolve(row: Row): SolveRow {
     reveals: Number(row.reveals),
     durationSec: Number(row.duration_sec),
     solvedAt: row.solved_at ?? null,
+  };
+}
+
+function mapRank(r: Row): RankingRow {
+  return {
+    rank: Number(r.rank),
+    name: String(r.name ?? ""),
+    sec: Number(r.sec),
+    reveals: Number(r.reveals),
+    checks: Number(r.checks),
+    solvedAt: String(r.solved_at),
   };
 }
 
@@ -95,6 +106,34 @@ export function realApi(): Api {
     async deleteBook(code: string): Promise<void> {
       const { error } = await sb.rpc("delete_book", { p_code: code });
       if (error) fail(error);
+    },
+
+    async openPuzzle(date: string, code: string): Promise<OpenResult> {
+      const { data, error } = await sb.rpc("open_puzzle", { p_date: date, p_code: code });
+      if (error) fail(error);
+      const r = data as Row;
+      return { opened: r.opened === true, named: r.named === true };
+    },
+
+    async getRanking(date: string | null, code: string | null): Promise<Ranking> {
+      const { data, error } = await sb.rpc("get_ranking", { p_date: date, ...withCode(code) });
+      if (error) fail(error);
+      const r = data as Row;
+      const me = (r.me as Row | null) ?? null;
+      return {
+        date: r.date,
+        today: r.today,
+        total: Number(r.total),
+        rows: ((r.rows as Row[]) ?? []).map(mapRank),
+        // rank が null なら名前はあってもその日は載っていない
+        me: me ? { name: me.name ?? null, entry: me.rank === null || me.rank === undefined ? null : mapRank(me) } : null,
+      };
+    },
+
+    async setRankingName(code: string, name: string | null): Promise<string | null> {
+      const { data, error } = await sb.rpc("set_ranking_name", { p_code: code, p_name: name });
+      if (error) fail(error);
+      return data === null || data === undefined ? null : String(data);
     },
   };
 }

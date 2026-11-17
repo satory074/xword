@@ -7,13 +7,17 @@
 //           ⑥矢印は黒マスを飛ばして盤面を動き、語の外では未選択。Enter 1 回目でそのマスの語を選び、2 回目以降で縦横を切り替える
 //           ⑦引き継ぎコードが無効（BAD_CODE）になったら連携だけ外れ、端末の記録は消えず、答え合わせはコードなしで続く
 //           ⑧マイページの発行で端末の記録が全部預けられ、削除は確認ダイアログで「削除する」を押したときだけ実行され、端末の記録は残る
+//           ⑨連携中・今日・未完答のときだけ、開いたことを 1 回だけ知らせる（ランキングの時計）。参加中だけ「時計は止まりません」を出す
+//           ⑩完成パネル: 載っていれば「今日 N 人中 M 位」、名前なし・未連携は参加の案内（未連携ならサーバーを呼ばない）
+//           ⑪マイページの名前: 連携中だけ出す。入力をそのまま送り、サーバーが返した名前を出す。拒否されても入力は残る。消すのは確認の後だけ
+//           ⑫ランキングページ: 名前はエスケープ、自分の行は 50 位より下でも出て「あなた」と書く、0 人の表示、BAD_CODE なら連携を外してコードなしで出す
 import { JSDOM } from "jsdom";
 import { loadBank, type WordEntry } from "../src/lib/bank";
 import { cellIndex, deriveSlots, scoreCells } from "../src/lib/grid";
 import { toHiragana } from "../src/lib/kana";
 import { createRng } from "../src/lib/rng";
 import { memoryKV, progressKey, readLink, readResults, writeLink, writeResult } from "../src/lib/storage";
-import type { Api, AppDeps, KV, SolveRow, SyncItem } from "../src/lib/types";
+import type { Api, AppDeps, KV, Ranking, SolveRow, SyncItem } from "../src/lib/types";
 import { readTemplates } from "./gen/bankio";
 import { generatePuzzle } from "./gen/generate";
 import { emptyHistory } from "./gen/history";
@@ -58,12 +62,30 @@ const slots = deriveSlots(gen.spec.grid);
 // ---- フェイク ----
 interface World {
   api: Api;
-  calls: { check: number; reveal: number; sync: SyncItem[][]; checkCodes: (string | null)[] };
+  calls: {
+    check: number;
+    reveal: number;
+    sync: SyncItem[][];
+    checkCodes: (string | null)[];
+    open: { date: string; code: string }[];
+    rankingCodes: (string | null)[];
+    names: (string | null)[];
+  };
   rows: SolveRow[];
 }
-/** badCode: コード付きの呼び出しを BAD_CODE で拒否する（別端末で作り直された状態） */
-function makeWorld(opts: { badCode?: boolean } = {}): World {
-  const calls = { check: 0, reveal: 0, sync: [] as SyncItem[][], checkCodes: [] as (string | null)[] };
+const emptyRanking = (date: string | null, code: string | null): Ranking => ({
+  date: date ?? DATE,
+  today: DATE,
+  total: 0,
+  rows: [],
+  me: code ? { name: null, entry: null } : null,
+});
+/**
+ * badCode: コード付きの呼び出しを BAD_CODE で拒否する（別端末で作り直された状態）
+ * named: open_puzzle が「名前あり（参加中）」と返す / ranking: get_ranking の返り値
+ */
+function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking } = {}): World {
+  const calls: World["calls"] = { check: 0, reveal: 0, sync: [], checkCodes: [], open: [], rankingCodes: [], names: [] };
   const bad = (code: string | null) => {
     if (code && opts.badCode) throw new Error("BAD_CODE");
   };
@@ -115,14 +137,30 @@ function makeWorld(opts: { badCode?: boolean } = {}): World {
     async deleteBook() {
       throw new Error("domtest では使わない");
     },
+    async openPuzzle(date, code) {
+      calls.open.push({ date, code });
+      bad(code);
+      return { opened: true, named: opts.named ?? false };
+    },
+    async getRanking(date, code) {
+      calls.rankingCodes.push(code);
+      bad(code);
+      return opts.ranking ?? emptyRanking(date, code);
+    },
+    async setRankingName(code, name) {
+      bad(code);
+      calls.names.push(name);
+      if (name?.includes("ダメ")) throw new Error("NG_NAME");
+      return name === null ? null : name.normalize("NFKC").trim(); // サーバーの正規化の代わり（全角にそろえる）
+    },
   };
   return { api, calls, rows };
 }
 
 // ---- jsdom ----
-function setupDom(): { root: HTMLElement; hidden: () => HTMLInputElement } {
+function setupDom(url = "http://localhost/xword/"): { root: HTMLElement; hidden: () => HTMLInputElement } {
   const dom = new JSDOM(`<!doctype html><html><body><main id="app"></main></body></html>`, {
-    url: "http://localhost/xword/",
+    url,
     pretendToBeVisual: true,
   });
   const g = globalThis as unknown as Record<string, unknown>;
@@ -140,9 +178,9 @@ function setupDom(): { root: HTMLElement; hidden: () => HTMLInputElement } {
   return { root, hidden: () => root.querySelector<HTMLInputElement>('[data-role="hidden"]')! };
 }
 
-async function bootPuzzle(deps: AppDeps) {
+async function bootPuzzle(deps: AppDeps, url?: string) {
   const { boot } = await import("../src/app/puzzle");
-  const dom = setupDom();
+  const dom = setupDom(url);
   await boot(dom.root, deps);
   await tick();
   return dom;
@@ -420,6 +458,150 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   assert(deleted === 1 && readLink(kv) === null, "確認で「削除する」を押すと削除し、連携を外す");
   assert(readResults(kv)[DATE]?.solved === true, "サーバーを削除しても端末の記録は残る");
   console.log("[mypage] OK");
+}
+
+// ---- ⑨ 開いたことを知らせる（ランキングの時計）。参加中だけ注記を出す ----
+const LINK = { bookId: "b1", code: "K7QD2MXP9F3HWR6T" };
+const solveAll = async (dom: ReturnType<typeof setupDom>) => {
+  for (const s of slots) typeIntoSlot(dom, s.id, gen.answers[s.id]!);
+  dom.root.querySelector<HTMLElement>('[data-action="check"]')!.click();
+  await tick();
+};
+{
+  const kv = memoryKV();
+  writeLink(kv, LINK);
+  const world = makeWorld({ named: true });
+  const dom = await bootPuzzle({ api: world.api, storage: kv, now: () => NOW });
+  assert(world.calls.open.length === 1 && world.calls.open[0]!.date === DATE && world.calls.open[0]!.code === LINK.code, "連携中・今日・未完答なら、今日の日付とコードで 1 回知らせる");
+  const note = dom.root.querySelector<HTMLElement>('[data-role="rank-clock-note"]')!;
+  assert(!note.hidden && note.textContent!.includes("ランキングの時計は止まりません"), "参加中は「ランキングの時計は止まりません」が見える");
+  assert(dom.root.querySelector(".timer-btn")!.getAttribute("aria-describedby") === "xw-rank-clock", "一時停止ボタンの説明として読み上げられる");
+
+  const notNamed = makeWorld({ named: false });
+  const dom2 = await bootPuzzle({ api: notNamed.api, storage: kv, now: () => NOW });
+  assert(notNamed.calls.open.length === 1 && dom2.root.querySelector<HTMLElement>('[data-role="rank-clock-note"]')!.hidden, "名前が無ければ知らせるが、注記は出さない");
+
+  const unlinked = makeWorld({ named: true });
+  await bootPuzzle({ api: unlinked.api, storage: memoryKV(), now: () => NOW });
+  assert(unlinked.calls.open.length === 0, "未連携なら知らせない");
+
+  const past = makeWorld({ named: true });
+  await bootPuzzle({ api: past.api, storage: kv, now: () => NOW + 86_400_000 }, `http://localhost/xword/?d=${DATE}`);
+  assert(past.calls.open.length === 0, "過去の問題（?d=昨日）を開いても知らせない");
+
+  const solvedKv = memoryKV();
+  writeLink(solvedKv, LINK);
+  writeResult(solvedKv, DATE, { cells: gen.solution, correctCells: 1, totalCells: 1, solved: true, checks: 1, reveals: 0, durationSec: 60, solvedAt: null, syncedTo: ["b1"] });
+  const done = makeWorld({ named: true });
+  await bootPuzzle({ api: done.api, storage: solvedKv, now: () => NOW });
+  assert(done.calls.open.length === 0, "完答済みなら知らせない");
+  console.log("[ranking: open] OK");
+}
+
+// ---- ⑩ 完成パネルのランキング欄 ----
+{
+  const entry = { rank: 2, name: "サトウ", sec: 248, reveals: 0, checks: 1, solvedAt: "2027-05-01T03:00:00Z" };
+  const ranked: Ranking = { date: DATE, today: DATE, total: 3, rows: [entry], me: { name: "サトウ", entry } };
+  const kv = memoryKV();
+  writeLink(kv, LINK);
+  const world = makeWorld({ named: true, ranking: ranked });
+  const dom = await bootPuzzle({ api: world.api, storage: kv, now: () => NOW });
+  await solveAll(dom);
+  const box = dom.root.querySelector<HTMLElement>('[data-role="rank"]')!;
+  assert(box.textContent!.includes("今日 3 人中 2 位") && box.textContent!.includes("4:08"), `載っていれば順位とランキングのタイム（${box.textContent}）`);
+  assert(box.querySelector<HTMLAnchorElement>(`a[href$="ranking?d=${DATE}"]`) !== null, "その日のランキングへのリンク");
+  assert(dom.root.querySelector<HTMLElement>('[data-role="rank-clock-note"]')!.hidden, "完成したら「時計は止まりません」は消す");
+
+  const unnamedKv = memoryKV();
+  writeLink(unnamedKv, LINK);
+  const unnamed = makeWorld();
+  const dom2 = await bootPuzzle({ api: unnamed.api, storage: unnamedKv, now: () => NOW });
+  await solveAll(dom2);
+  const box2 = dom2.root.querySelector<HTMLElement>('[data-role="rank"]')!;
+  assert(box2.textContent!.includes("名前を付ける") && box2.querySelector('a[href$="mypage"]') !== null, "名前が無ければマイページで名前を付ける案内");
+
+  const anon = makeWorld();
+  const dom3 = await bootPuzzle({ api: anon.api, storage: memoryKV(), now: () => NOW });
+  await solveAll(dom3);
+  const box3 = dom3.root.querySelector<HTMLElement>('[data-role="rank"]')!;
+  assert(box3.querySelector('a[href$="mypage"]') !== null && anon.calls.rankingCodes.length === 0, "未連携なら参加の案内だけで、ランキングは読まない");
+  console.log("[ranking: solved panel] OK");
+}
+
+// ---- ⑪ マイページの名前 ----
+{
+  const { boot } = await import("../src/app/mypage");
+  const unlinkedDom = setupDom();
+  await boot(unlinkedDom.root, { api: makeWorld().api, storage: memoryKV(), now: () => NOW });
+  assert(unlinkedDom.root.querySelector('[data-role="ranking-name"]') === null, "未連携なら名前の欄は出さない");
+
+  const kv = memoryKV();
+  writeLink(kv, LINK);
+  const world = makeWorld();
+  const dom = setupDom();
+  await boot(dom.root, { api: world.api, storage: kv, now: () => NOW });
+  await tick();
+  assert(dom.root.querySelector('[data-role="rank-name-none"]') !== null, "連携中で名前が無ければ「まだ名前がありません」");
+  const win = dom.root.ownerDocument.defaultView!;
+  const submitName = async (value: string) => {
+    dom.root.querySelector<HTMLInputElement>('[name="rankname"]')!.value = value;
+    dom.root.querySelector<HTMLElement>('[data-role="name-form"]')!.dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    await tick();
+  };
+  await submitName("ｻﾄｳ");
+  assert(world.calls.names.join(",") === "ｻﾄｳ", "入力したそのままを送る（検査・正規化はサーバー）");
+  assert(dom.root.querySelector('[data-role="rank-name"]')?.textContent === "サトウ", "サーバーが返した名前を出す");
+  await submitName("ダメダメ");
+  assert(dom.root.querySelector('[data-role="rank-name"]')?.textContent === "サトウ", "拒否されたら名前は変わらない");
+  assert(dom.root.querySelector<HTMLInputElement>('[name="rankname"]')!.value === "ダメダメ", "拒否されても入力は残る");
+  const doc = dom.root.ownerDocument;
+  dom.root.querySelector<HTMLElement>('[data-action="name-remove"]')!.click();
+  await tick();
+  doc.querySelector<HTMLElement>('#xw-confirm [data-confirm="no"]')!.click();
+  await tick();
+  assert(world.calls.names.length === 2, "「名前を消す」は確認で「やめる」なら送らない");
+  dom.root.querySelector<HTMLElement>('[data-action="name-remove"]')!.click();
+  await tick();
+  doc.querySelector<HTMLElement>('#xw-confirm [data-confirm="yes"]')!.click();
+  await tick();
+  assert(world.calls.names[2] === null && dom.root.querySelector('[data-role="rank-name-none"]') !== null, "確認で「消す」を押すと null を送り、未参加の表示に戻る");
+  console.log("[ranking: mypage name] OK");
+}
+
+// ---- ⑫ ランキングページ ----
+{
+  const { boot } = await import("../src/app/ranking");
+  const row = (rank: number, name: string) => ({ rank, name, sec: 100 + rank, reveals: 0, checks: 1, solvedAt: "2027-05-01T03:04:00Z" });
+  const rows = Array.from({ length: 50 }, (_, i) => row(i + 1, i === 0 ? "<b>x</b>" : `モブ${i + 1}`));
+  const mine = row(60, "ワタシ");
+  const kv = memoryKV();
+  writeLink(kv, LINK);
+  const world = makeWorld({ ranking: { date: DATE, today: DATE, total: 60, rows, me: { name: "ワタシ", entry: mine } } });
+  const dom = setupDom("http://localhost/xword/ranking");
+  await boot(dom.root, { api: world.api, storage: kv, now: () => NOW });
+  const trs = dom.root.querySelectorAll(".rank-table tbody tr:not(.rank-gap)");
+  assert(trs.length === 51, `上位 50 行＋自分の行（${trs.length}）`);
+  const first = dom.root.querySelector(".rank-table tbody tr td:nth-child(2)")!;
+  assert(first.querySelector("b") === null && first.textContent === "<b>x</b>", "名前はエスケープして文字のまま出す");
+  const me = dom.root.querySelector<HTMLElement>('[data-role="me-row"]')!;
+  assert(me.textContent!.includes("ワタシ") && me.textContent!.includes("（あなた）") && me.textContent!.includes("60"), "50 位より下の自分の行に「あなた」と書く");
+  assert(dom.root.textContent!.includes("12:04"), "完成時刻は JST の時:分");
+  assert(world.calls.rankingCodes.join(",") === LINK.code, "連携中はコード付きで 1 回読む");
+
+  const empty = makeWorld();
+  const dom2 = setupDom("http://localhost/xword/ranking");
+  await boot(dom2.root, { api: empty.api, storage: memoryKV(), now: () => NOW });
+  assert(dom2.root.querySelector('[data-role="rank-empty"]')?.textContent?.includes("まだ誰も載っていません") === true, "0 人なら「まだ誰も載っていません」");
+  assert(empty.calls.rankingCodes.join(",") === "", "未連携ならコードなしで読む");
+
+  const badKv = memoryKV();
+  writeLink(badKv, LINK);
+  const bad = makeWorld({ badCode: true });
+  const dom3 = setupDom("http://localhost/xword/ranking");
+  await boot(dom3.root, { api: bad.api, storage: badKv, now: () => NOW });
+  assert(readLink(badKv) === null && bad.calls.rankingCodes.length === 2 && bad.calls.rankingCodes[1] === null, "BAD_CODE なら連携を外し、コードなしで読み直す");
+  assert(dom3.root.querySelector('[data-role="rank-empty"]') !== null, "読み直した表を出す");
+  console.log("[ranking: page] OK");
 }
 
 console.log("✅ domtest passed");

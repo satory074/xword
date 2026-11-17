@@ -1,6 +1,6 @@
 // 盤面ページ（今日 / ?d=YYYY-MM-DD）。盤面・カギ・入力・答え合わせ・ヒント・完了表示。
 // 解答はサーバーにしかない。答え合わせは api.checkGrid、ヒントは api.revealCell（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。
-import { fmtDateJa, fmtDuration, fmtRemaining, isDateKey, msUntilNextJstMidnight } from "../lib/date";
+import { fmtDateJa, fmtDuration, fmtRankTime, fmtRemaining, isDateKey, jstDateKey, msUntilNextJstMidnight } from "../lib/date";
 import { errorKey } from "../lib/errors";
 import { BLACK, CELLS, cellIndex, deriveSlots, EMPTY, SIZE, type Dir, type Slot } from "../lib/grid";
 import { isGridKana } from "../lib/kana";
@@ -17,7 +17,7 @@ import {
   writeResult,
   type Progress,
 } from "../lib/storage";
-import type { AppDeps, Link, LocalResult, PublicPuzzle } from "../lib/types";
+import type { AppDeps, Link, LocalResult, PublicPuzzle, Ranking } from "../lib/types";
 import {
   actionFromEvent,
   keyboardHtml,
@@ -70,6 +70,8 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   const state = initState(res.date, requested === null, res.puzzle, bookLink, deps);
   const view = new PlayView(root, state, deps);
   view.render();
+  // ランキングの時計は「今日の問題をコード付きで最初に開いた時刻」から。今日かどうかの最終判断はサーバー
+  if (state.link && !state.solved && (state.isToday || state.date === jstDateKey(deps.now()))) view.openForRanking();
   if (state.isToday) watchForNewPuzzle(deps, state.date);
 }
 
@@ -251,6 +253,7 @@ class PlayView {
             <div class="menu" id="xw-menu" data-role="menu" ${supportsPopover() ? "popover" : "hidden"}></div>
           </div>
         </div>
+        <p class="rank-clock-note" id="xw-rank-clock" data-role="rank-clock-note" hidden>ランキング参加中：一時停止しても、ランキングの時計は止まりません</p>
         ${this.introHtml()}
         <div class="play-main" data-role="play-main">
           <div class="board" data-role="board">
@@ -289,6 +292,7 @@ class PlayView {
           </section>
           <div class="pause-cover" data-role="pause-cover" hidden>
             <p>一時停止中</p>
+            <p class="muted" data-role="rank-clock-pause" hidden>ランキングの時計は止まりません</p>
             <button type="button" class="btn btn-primary" data-action="pause">再開する</button>
           </div>
         </div>
@@ -311,6 +315,36 @@ class PlayView {
       // PC はすぐ打てるように。スマホは勝手に OS キーボードを出さない（マスのタップで出す）
       if (finePointer()) this.focusHidden();
     }
+  }
+
+  /**
+   * 今日の問題を開いたことをサーバーに知らせる（ランキングの時計の始まり。記録帳×日付で最初の 1 回だけ有効）。
+   * 応答は待たない。失敗しても遊べる。参加中（名前あり）なら「時計は止まりません」を出す
+   */
+  openForRanking(): void {
+    const code = this.s.link?.code;
+    if (!code) return;
+    this.deps.api
+      .openPuzzle(this.s.date, code)
+      .then((r) => {
+        if (r.opened && r.named && !this.s.solved) this.setRankClockNote(true);
+      })
+      .catch((e) => {
+        if (errorKey(e) !== "BAD_CODE" || this.s.link?.code !== code) return;
+        clearLink(this.deps.storage);
+        this.s.link = null;
+        notify(BAD_CODE_NOTICE, { error: true });
+      });
+  }
+
+  private setRankClockNote(shown: boolean): void {
+    for (const role of ["rank-clock-note", "rank-clock-pause"]) {
+      const el = this.root.querySelector<HTMLElement>(`[data-role="${role}"]`);
+      if (el) el.hidden = !shown;
+    }
+    const btn = this.root.querySelector<HTMLElement>(".timer-btn");
+    if (shown) btn?.setAttribute("aria-describedby", "xw-rank-clock");
+    else btn?.removeAttribute("aria-describedby");
   }
 
   /** 初めて来たときだけ盤面の上に出す案内（開いた瞬間にモーダルは出さない）。閉じるか遊び方を開いたら二度と出さない */
@@ -629,8 +663,10 @@ class PlayView {
         <a class="btn" href="${link("archive")}">過去の問題へ</a>
       </div>
       <div data-role="share-fallback"></div>
-      ${s.link ? "" : `<p class="muted">マイページの引き継ぎコードで、別の端末でも記録を続けられます。</p>`}
+      <div class="solved-rank" data-role="rank"></div>
     </section>`;
+    this.setRankClockNote(false);
+    void this.loadRank(justSolved);
     this.root.querySelector<HTMLElement>('[data-role="keyboard"]')!.hidden = true;
     this.root.querySelector<HTMLElement>('[data-role="tools"]')!.hidden = true;
     this.root.querySelector<HTMLElement>(".timer-btn")?.setAttribute("disabled", "");
@@ -642,6 +678,47 @@ class PlayView {
       this.root.querySelector<HTMLElement>('[data-role="grid"]')?.classList.add("is-celebrate");
       // 結果は見出しへのフォーカスで読み上げられる（同時にトーストは出さない）
       this.root.querySelector<HTMLElement>("#xw-solved-title")?.focus();
+    }
+  }
+
+  /**
+   * 完成パネルのランキング欄。未連携なら参加の案内だけ（サーバーを呼ばない）。
+   * 連携中: 載っていれば「今日 N 人中 M 位」、名前があるのに載っていなければ理由、名前が無ければ名前の付け方
+   */
+  private async loadRank(justSolved: boolean): Promise<void> {
+    const s = this.s;
+    const box = this.root.querySelector<HTMLElement>('[data-role="rank"]');
+    if (!box) return;
+    const rankHref = `${link("ranking")}?d=${s.date}`;
+    const join = `<p class="muted">マイページで引き継ぎコードを発行して名前を付けると、ランキングに載ります。別の端末でも記録を続けられます（<a href="${link("mypage")}">マイページへ</a>）。</p>`;
+    if (!s.link) {
+      box.innerHTML = join;
+      return;
+    }
+    box.innerHTML = `<p class="muted">ランキングを読み込み中…</p>`;
+    let r: Ranking;
+    try {
+      r = await this.withLink((code) => this.deps.api.getRanking(s.date, code));
+    } catch {
+      box.innerHTML = `<p><a href="${rankHref}">ランキングを見る →</a></p>`;
+      return;
+    }
+    const me = r.me;
+    if (!s.link || !me) {
+      box.innerHTML = join; // 途中でコードが無効になり、連携が外れた
+    } else if (me.entry) {
+      const day = r.date === r.today ? "今日" : fmtDateJa(r.date).replace(/^\d+年/, "");
+      const msg = `${day} ${r.total} 人中 ${me.entry.rank} 位`;
+      box.innerHTML = `<p class="solved-rank-line"><b class="tnum">${esc(msg)}</b>
+          <span class="muted">（ランキングのタイム <span class="tnum">${fmtRankTime(me.entry.sec)}</span>）</span></p>
+        <p><a href="${rankHref}">ランキングを見る →</a></p>`;
+      if (justSolved) announce(msg);
+    } else if (r.date !== r.today) {
+      box.innerHTML = `<p><a href="${rankHref}">この日のランキングを見る →</a></p>`;
+    } else if (me.name) {
+      box.innerHTML = `<p class="muted">この記録はランキングの対象外です（その日のうちに、連携した端末で問題を開いてから解いた記録だけが載ります）。<a href="${rankHref}">ランキングを見る →</a></p>`;
+    } else {
+      box.innerHTML = `<p class="muted">マイページで名前を付けると、ランキングに載ります（<a href="${link("mypage")}">名前を付ける</a>・<a href="${rankHref}">ランキングを見る</a>）。</p>`;
     }
   }
 
@@ -1274,6 +1351,7 @@ function dialogsHtml(): string {
       <li>「答え合わせ」は何回でもでき、間違ったマスが赤くなります。回数は記録と共有文に残ります。</li>
       <li>「ヒント」はカーソルのマスの 1 文字だけを開けます。開けた文字数も記録と共有文に残ります。</li>
       <li>タイマーを押すと一時停止します（盤面は隠れます）。</li>
+      <li>マイページで名前を付けるとランキングに載ります。ランキングのタイムは、今日の問題を最初に開いた時刻から完成までをサーバーが測ります。一時停止しても止まりません。</li>
     </ul>
     <h3>キー操作（PC）</h3>
     <dl class="help-keys">

@@ -1088,6 +1088,122 @@ a {
   padding: 0.5rem 0.6rem;
 }
 
+/* ---- ランキング（盤面ページの注記・完成パネル・ランキングページ・マイページの名前）---- */
+.rank-clock-note {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+.solved-rank {
+  margin-top: 0.6rem;
+}
+.solved-rank p {
+  margin: 0.25rem 0;
+}
+.solved-rank-line b {
+  font-size: 1.1rem;
+  margin-right: 0.25rem;
+}
+.rank-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-weight: 700;
+}
+.rank-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin: 0.25rem 0 0.5rem;
+  font-size: 0.9rem;
+}
+.rank-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target);
+}
+.rank-me-line {
+  margin: 0.5rem 0;
+}
+.rank-scroll {
+  overflow-x: auto;
+}
+.rank-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  font-size: 0.9rem;
+}
+.rank-table th,
+.rank-table td {
+  padding: 0.4rem 0.45rem;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+.rank-table th {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.rank-table th:nth-child(2),
+.rank-table td:nth-child(2) {
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  width: 100%;
+}
+.rank-table tr.is-me td {
+  background: var(--accent-soft);
+  font-weight: 700;
+}
+.rank-you {
+  margin-left: 0.2rem;
+  font-size: 0.75rem;
+  color: var(--accent-ink);
+  white-space: nowrap;
+}
+.rank-gap td {
+  text-align: center;
+  color: var(--ink-soft);
+}
+.rank-empty {
+  text-align: center;
+  color: var(--ink-soft);
+}
+.rank-notes {
+  margin-top: 1rem;
+}
+.rank-name {
+  margin-top: 1.25rem;
+}
+.rank-name h2 {
+  margin-top: 0;
+}
+.rank-name-input {
+  flex: 1;
+  min-width: 0;
+  font-size: 1rem; /* 16px 未満だと iOS がフォーカス時に拡大する */
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 0.5rem 0.6rem;
+}
+@media (max-width: 400px) {
+  /* ヘッダーのリンクが 4 つになったので、狭い画面では詰めて 1 行に収める */
+  .header-nav a {
+    padding: 0.2rem 0.35rem;
+    font-size: 0.82rem;
+  }
+  .rank-table th,
+  .rank-table td {
+    padding: 0.4rem 0.3rem;
+  }
+}
+
 /* ---- フッター ---- */
 .site-footer {
   border-top: 1px solid var(--border);

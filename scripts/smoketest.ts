@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { candidates, lintEntry, loadBank, type WordEntry } from "../src/lib/bank";
-import { addDays, diffDays, fmtDateJa, isDateKey, jstDateKey } from "../src/lib/date";
+import { addDays, diffDays, fmtDateJa, fmtJstClock, fmtRankTime, isDateKey, jstDateKey } from "../src/lib/date";
 import { deriveSlots, scoreCells, solutionFromAnswers, validateTemplate, cellSlotMap } from "../src/lib/grid";
 import { DASH_FROM, DASH_TO, GRID_KANA, normalizeKana, SMALL_FROM, SMALL_TO, toHiragana } from "../src/lib/kana";
 import { feedText, flushRomaji, romajiToKana } from "../src/lib/romaji";
@@ -221,6 +221,8 @@ const synth = syntheticBank();
   assert(addDays("2026-12-31", 1) === "2027-01-01" && diffDays("2026-11-01", "2026-11-11") === 10, "日付演算");
   assert(isDateKey("2026-02-29") === false && isDateKey("2028-02-29") === true, "日付の妥当性");
   assert(fmtDateJa("2026-11-10") === "2026年11月10日（火）", "日本語表示");
+  assert(fmtRankTime(95) === "1:35" && fmtRankTime(3725) === "1:02:05", "ランキングのタイムは 1 時間以上で時:分:秒");
+  assert(fmtJstClock("2026-11-09T15:04:00Z") === "00:04", "解いた時刻は JST（UTC 15:04 は翌日 0:04）");
   const rec = (date: string, solved = true, reveals = 0) => ({ date, solved, reveals });
   const s1 = computeStats([rec("2026-11-08"), rec("2026-11-09"), rec("2026-11-10")], "2026-11-10");
   assert(s1.currentStreak === 3 && s1.maxStreak === 3 && s1.solved === 3, "3 日連続");
