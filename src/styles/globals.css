@@ -191,10 +191,43 @@ a {
   background: var(--surface-2);
   color: var(--ink);
 }
-.header-nav a[aria-current="page"] {
+/* aria-current: ゲームのタブは "true"（そのゲームの中にいる）、ページは "page" */
+.header-nav a[aria-current],
+.sub-nav a[aria-current="page"] {
   background: var(--surface-2);
   color: var(--ink);
   font-weight: 700;
+}
+.brand[aria-current="page"] {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+/* 2 段目: 選んでいるゲームの中のページ */
+.header-sub {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 0 max(1rem, env(safe-area-inset-right, 0px)) 0.3rem max(1rem, env(safe-area-inset-left, 0px));
+}
+.sub-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem;
+}
+.sub-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target);
+  color: var(--ink-soft);
+  text-decoration: none;
+  font-size: 0.82rem;
+  padding: 0.1rem 0.55rem;
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+}
+.sub-nav a:hover {
+  background: var(--surface-2);
+  color: var(--ink);
 }
 
 /* ---- 汎用 ---- */
@@ -988,6 +1021,72 @@ a {
   font-weight: 500;
 }
 
+/* ---- 入口（今日の問題のカード） ---- */
+.hub h1 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+.hub-date {
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.hub-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  gap: 0.75rem;
+}
+.hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.hub-title {
+  margin: 0;
+  font-size: 1.1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
+}
+.hub-sub {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+.hub-status {
+  margin: 0;
+}
+.hub-card .play-actions {
+  justify-content: flex-start;
+  margin: 0.4rem 0 0;
+}
+/* カードの中では右寄せにしない */
+.hub-status .archive-status {
+  margin-left: 0;
+}
+.hub-streak {
+  margin: 0;
+  font-size: 0.88rem;
+}
+.hub-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  margin: 0.25rem 0 0;
+  font-size: 0.88rem;
+}
+.hub-links a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target);
+}
+.hub-note {
+  margin-top: 1.25rem;
+  font-size: 0.85rem;
+}
+
 /* ---- マイページの統計 ---- */
 .streak-hero {
   margin: 1rem 0 0.75rem;
@@ -1193,8 +1292,9 @@ a {
   padding: 0.5rem 0.6rem;
 }
 @media (max-width: 400px) {
-  /* ヘッダーのリンクが 4 つになったので、狭い画面では詰めて 1 行に収める */
-  .header-nav a {
+  /* 狭い画面ではヘッダーのリンクを詰めて 1 行に収める */
+  .header-nav a,
+  .sub-nav a {
     padding: 0.2rem 0.35rem;
     font-size: 0.82rem;
   }

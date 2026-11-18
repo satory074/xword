@@ -29,7 +29,8 @@ import {
   type KeyAction,
 } from "./keyboard";
 import { BAD_CODE_NOTICE, syncOnBoot } from "./sync";
-import { announce, BASE, closeDialog, errorMessage, esc, finePointer, link, notify, openDialog, supportsPopover, togglePopover } from "./ui";
+import { archiveHref, puzzleHref, rankingHref, shareUrl } from "./routes";
+import { announce, closeDialog, errorMessage, esc, finePointer, link, notify, openDialog, supportsPopover, togglePopover } from "./ui";
 
 interface PlaySlot extends Slot {
   clue: string;
@@ -64,7 +65,7 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   const res = await deps.api.getPuzzle(requested);
   if (!res.puzzle) {
     root.innerHTML = `<div class="card pad"><p>${esc(fmtDateJa(res.date))}の問題は${requested ? "ありません" : "準備中です"}。</p>
-      <p class="muted"><a href="${link("archive")}">過去の問題</a>から選べます。</p></div>`;
+      <p class="muted"><a href="${archiveHref("crossword")}">過去の問題</a>から選べます。</p></div>`;
     return;
   }
   const state = initState(res.date, requested === null, res.puzzle, bookLink, deps);
@@ -245,7 +246,7 @@ class PlayView {
         <div class="play-bar">
           <h1 class="play-title">${esc(fmtDateJa(s.date))}の問題</h1>
           <div class="play-meta">
-            <a class="new-puzzle-link" data-role="new-puzzle" href="${link("")}" hidden>新しい問題 →</a>
+            <a class="new-puzzle-link" data-role="new-puzzle" href="${puzzleHref("crossword")}" hidden>新しい問題 →</a>
             <button type="button" class="timer-btn tnum" data-action="pause" aria-label="タイマーを一時停止">
               <span class="timer" data-role="timer">${fmtDuration(s.elapsedSec)}</span><span class="timer-icon" aria-hidden="true">⏸</span>
             </button>
@@ -660,7 +661,7 @@ class PlayView {
       ${s.isToday ? `<p class="next-puzzle" data-role="next"></p>` : ""}
       <div class="play-actions">
         <button type="button" class="btn btn-primary" data-action="share">${share}</button>
-        <a class="btn" href="${link("archive")}">過去の問題へ</a>
+        <a class="btn" href="${archiveHref("crossword")}">過去の問題へ</a>
       </div>
       <div data-role="share-fallback"></div>
       <div class="solved-rank" data-role="rank"></div>
@@ -689,7 +690,7 @@ class PlayView {
     const s = this.s;
     const box = this.root.querySelector<HTMLElement>('[data-role="rank"]');
     if (!box) return;
-    const rankHref = `${link("ranking")}?d=${s.date}`;
+    const rankHref = rankingHref("crossword", s.date);
     const join = `<p class="muted">マイページで引き継ぎコードを発行して名前を付けると、ランキングに載ります。別の端末でも記録を続けられます（<a href="${link("mypage")}">マイページへ</a>）。</p>`;
     if (!s.link) {
       box.innerHTML = join;
@@ -729,7 +730,7 @@ class PlayView {
     const tick = () => {
       const ms = msUntilNextJstMidnight(this.deps.now());
       if (ms <= 0 || ms > 86_400_000) {
-        el.innerHTML = `<a href="${link("")}">新しい問題が出ています →</a>`;
+        el.innerHTML = `<a href="${puzzleHref("crossword")}">新しい問題が出ています →</a>`;
         if (this.countdown) clearInterval(this.countdown);
         return;
       }
@@ -1306,7 +1307,7 @@ class PlayView {
       checks: s.checks,
       reveals: s.reveals,
       streak: stats.currentStreak,
-      url: window.location.origin + BASE,
+      url: shareUrl("crossword"),
     });
     if (canNativeShare()) {
       try {

@@ -6,6 +6,7 @@ import { errorKey } from "../lib/errors";
 import { clearLink, readLink } from "../lib/storage";
 import type { AppDeps, Ranking, RankingRow } from "../lib/types";
 import { BAD_CODE_NOTICE } from "./sync";
+import { puzzleHref, rankingHref } from "./routes";
 import { esc, link, notify } from "./ui";
 
 export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
@@ -51,12 +52,12 @@ function meHtml(r: Ranking, linked: boolean): string {
 
 function pageHtml(r: Ranking, linked: boolean): string {
   const isToday = r.date === r.today;
-  const href = (d: string) => `${link("ranking")}?d=${d}`;
+  const href = (d: string) => rankingHref("crossword", d);
   const nav = [
     `<a href="${href(addDays(r.date, -1))}">‹ 前の日</a>`,
     r.date < r.today ? `<a href="${href(addDays(r.date, 1))}">次の日 ›</a>` : "",
-    isToday ? "" : `<a href="${link("ranking")}">今日のランキング</a>`,
-    `<a href="${isToday ? link("") : `${link("")}?d=${r.date}`}">この日の問題</a>`,
+    isToday ? "" : `<a href="${rankingHref("crossword")}">今日のランキング</a>`,
+    `<a href="${puzzleHref("crossword", isToday ? null : r.date)}">この日の問題</a>`,
   ]
     .filter(Boolean)
     .join("");

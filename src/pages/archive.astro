@@ -1,11 +1,5 @@
 ---
-import Layout from "../layouts/Layout.astro";
+import Redirect from "../layouts/Redirect.astro";
 ---
 
-<Layout title="過去の問題 — xword" page="archive">
-  <script>
-    import { boot } from "../app/archive";
-    import { start } from "../app/real";
-    start(boot);
-  </script>
-</Layout>
+<Redirect to="crossword/archive" label="クロスワードの過去の問題" />

@@ -4,6 +4,7 @@
 //   2b) ローマ字→カナが Google IME と同じ結果で、出力が盤面の文字集合に収まる
 //   4) 埋めが正しく決定的  5) 採点が正しい  6) 記録の優劣順序  7) 連続日数
 //   8) 生成結果に答えが漏れず、難しいカギ・新出語が公平な位置にあり、難語の間隔反復（blackout / ウィンドウ）が守られる
+//   9) 入口に来た古い URL（/xword/?d=…）は、クエリを保ったままクロスワードへ転送する
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { candidates, lintEntry, loadBank, type WordEntry } from "../src/lib/bank";
@@ -12,6 +13,7 @@ import { deriveSlots, scoreCells, solutionFromAnswers, validateTemplate, cellSlo
 import { DASH_FROM, DASH_TO, GRID_KANA, normalizeKana, SMALL_FROM, SMALL_TO, toHiragana } from "../src/lib/kana";
 import { feedText, flushRomaji, romajiToKana } from "../src/lib/romaji";
 import { createRng } from "../src/lib/rng";
+import { legacyTarget } from "../src/lib/routes";
 import { computeStats } from "../src/lib/stats";
 import { betterSolve } from "../src/lib/storage";
 import { DEFAULT_BANK_DIR, readBank, readTemplates } from "./gen/bankio";
@@ -312,6 +314,14 @@ const synth = syntheticBank();
   assert(sch.exclude.has(hard2[3]!), "難語: 2 回使って 10 日前なら除外（2 回目の blackout は 14 日）");
   assert(sch.exclude.has(easy[0]!) && !sch.exclude.has(easy[1]!), "difficulty 1: 5 日前は除外、12 日前は使える");
   console.log(`[generate] OK (mix ${p1.mix[1]}/${p1.mix[2]}/${p1.mix[3]}, 6 日で新出 ${newTotal} 語)`);
+}
+
+// ---- 9) 古い URL の転送: ?d= があればクエリとハッシュをそのまま付けてクロスワードへ。無ければ入口のまま ----
+{
+  assert(legacyTarget("?d=2026-11-10") === "crossword?d=2026-11-10", "?d= はクロスワードの盤面へ");
+  assert(legacyTarget("?d=2026-11-10&x=1", "#a") === "crossword?d=2026-11-10&x=1#a", "クエリ全体とハッシュを残す");
+  assert(legacyTarget("") === null && legacyTarget("?x=1") === null, "?d= が無ければ転送しない");
+  console.log("[routes] OK");
 }
 
 console.log("✅ smoketest passed");

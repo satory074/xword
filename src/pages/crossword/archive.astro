@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="クロスワードの過去の問題 — xword" page="archive" game="crossword">
+  <script>
+    import { boot } from "../../app/archive";
+    import { start } from "../../app/real";
+    start(boot);
+  </script>
+</Layout>

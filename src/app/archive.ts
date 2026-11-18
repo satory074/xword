@@ -3,7 +3,8 @@ import { fmtDateJa, fmtDuration, diffDays } from "../lib/date";
 import { readResults } from "../lib/storage";
 import type { AppDeps, LocalResult } from "../lib/types";
 import { syncOnBoot } from "./sync";
-import { esc, link } from "./ui";
+import { puzzleHref } from "./routes";
+import { esc } from "./ui";
 
 /** 管理者の端末だけに在庫警告を出す（localStorage に xword:admin=1 を手で入れる）。一般の閲覧者には見せない */
 const ADMIN_KEY = "xword:admin";
@@ -36,7 +37,7 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
         .map((d) => {
           const label = fmtDateJa(d).replace(/^\d+年/, "");
           const today = d === list.today ? `<span class="archive-today">今日</span>` : "";
-          return `<li><a href="${link("")}?d=${d}">${esc(label)}</a>${today}${statusHtml(results[d])}</li>`;
+          return `<li><a href="${puzzleHref("crossword", d)}">${esc(label)}</a>${today}${statusHtml(results[d])}</li>`;
         })
         .join("");
       // list-style: none の ul は Safari がリストとして読まないので role="list" を付ける

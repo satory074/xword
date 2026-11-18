@@ -1,21 +1,34 @@
 ---
 import "../styles/globals.css";
+import type { GameKey } from "../lib/routes";
 
-export type PageKey = "today" | "archive" | "ranking" | "mypage";
+/** hub = 入口（今日の 2 問）。today / archive / ranking / paper はゲームの中のページ（game と組で使う） */
+export type PageKey = "hub" | "today" | "archive" | "ranking" | "paper" | "mypage";
 
 interface Props {
   title: string;
   page: PageKey;
+  /** ゲームの中のページなら、そのゲーム（ヘッダーの 2 段目にゲーム内のナビを出す） */
+  game?: GameKey;
   description?: string;
 }
-const { title, page, description = "毎日1問、7×7のカタカナクロスワード。引き継ぎコードで端末をまたいで記録を残せます。" } = Astro.props;
+const { title, page, game, description = "毎日1問、7×7のカタカナクロスワード。引き継ぎコードで端末をまたいで記録を残せます。" } = Astro.props;
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-const NAV: { key: PageKey; label: string; path: string }[] = [
-  { key: "today", label: "今日の問題", path: "" },
-  { key: "archive", label: "過去の問題", path: "archive" },
-  { key: "ranking", label: "ランキング", path: "ranking" },
-  { key: "mypage", label: "マイページ", path: "mypage" },
-];
+const GAMES: { key: GameKey; label: string }[] = [{ key: "crossword", label: "クロスワード" }];
+const SUB: Record<GameKey, { key: PageKey; label: string; path: string }[]> = {
+  crossword: [
+    { key: "today", label: "今日の問題", path: "" },
+    { key: "archive", label: "過去の問題", path: "/archive" },
+    { key: "ranking", label: "ランキング", path: "/ranking" },
+  ],
+  nanpure: [
+    { key: "today", label: "今日の問題", path: "" },
+    { key: "archive", label: "過去の問題", path: "/archive" },
+    { key: "ranking", label: "ランキング", path: "/ranking" },
+    { key: "paper", label: "紙の問題", path: "/paper" },
+  ],
+};
+const gameLabel = GAMES.find((g) => g.key === game)?.label ?? "";
 ---
 
 <!doctype html>
@@ -35,11 +48,21 @@ const NAV: { key: PageKey; label: string; path: string }[] = [
     <!-- ヘッダーは静的に出す（JS 前でもナビが使え、後から差し込んでレイアウトがずれることもない） -->
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href={base}>x<span class="brand-accent">word</span></a>
+        <a class="brand" href={base} aria-current={page === "hub" ? "page" : undefined}>x<span class="brand-accent">word</span></a>
         <nav class="header-nav" aria-label="サイト">
-          {NAV.map((n) => <a href={base + n.path} aria-current={n.key === page ? "page" : undefined}>{n.label}</a>)}
+          {GAMES.map((g) => <a href={base + g.key} aria-current={g.key === game ? "true" : undefined}>{g.label}</a>)}
+          <a href={base + "mypage"} aria-current={page === "mypage" ? "page" : undefined}>マイページ</a>
         </nav>
       </div>
+      {
+        game && (
+          <div class="header-sub">
+            <nav class="sub-nav" aria-label={`${gameLabel}のページ`}>
+              {SUB[game].map((n) => <a href={base + game + n.path} aria-current={n.key === page ? "page" : undefined}>{n.label}</a>)}
+            </nav>
+          </div>
+        )
+      }
     </header>
     <main id="app" class="wrap">
       <noscript>このアプリの利用には JavaScript が必要です。</noscript>

@@ -1,11 +1,5 @@
 ---
-import Layout from "../layouts/Layout.astro";
+import Redirect from "../layouts/Redirect.astro";
 ---
 
-<Layout title="ランキング — xword" page="ranking">
-  <script>
-    import { boot } from "../app/ranking";
-    import { start } from "../app/real";
-    start(boot);
-  </script>
-</Layout>
+<Redirect to="crossword/ranking" label="クロスワードのランキング" />

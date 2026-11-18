@@ -1,0 +1,31 @@
+---
+// 移った URL の転送だけのページ（入口の作り替えで /archive/・/ranking/ は /crossword/ の下へ移った）。
+// Astro の redirects はクエリ（?d=）を落とすので使わない。JS で ?d= と # を付けたまま置き換え、JS が無ければ meta refresh。
+interface Props {
+  /** base からの相対パス（例: "crossword/archive"） */
+  to: string;
+  label: string;
+}
+const { to, label } = Astro.props;
+const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
+const href = base + to;
+const canonical = Astro.site ? new URL(href, Astro.site).href : href;
+---
+
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <link rel="canonical" href={canonical} />
+    <title>移動しました — xword</title>
+    <script is:inline define:vars={{ href }}>
+      location.replace(href + location.search + location.hash);
+    </script>
+    <noscript><meta http-equiv="refresh" content={`0;url=${href}`} /></noscript>
+  </head>
+  <body>
+    <p>このページは移動しました: <a href={href}>{label}</a></p>
+  </body>
+</html>
