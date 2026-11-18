@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="紙のナンプレ — xword" page="paper" game="nanpure" description="新聞や本のナンプレの数字を入れて、メモやルール違反の表示を使いながら解けます。">
+  <script>
+    import { boot } from "../../app/nanpure/paper";
+    import { start } from "../../app/real";
+    start(boot);
+  </script>
+</Layout>

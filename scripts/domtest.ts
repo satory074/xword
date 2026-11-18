@@ -17,6 +17,8 @@
 //           ⑯ヒントは押すたびにサーバーで確かめ、間違いがあれば印だけ（1 回と数える）、無ければ 1→2→3 段と進み 3 段目で正しい数字が入る
 //           ⑰2 つのゲームの記録は同じ日付でも互いを上書きしない。ナンプレの同期が失敗しても端末の記録と連携は残り、次に送り直す
 //           ⑱入口: 今日の 2 問のカードが端末の記録どおりの状態を出す
+//           ⑲紙の問題: 数字を入れてルール違反があれば解き始めない → 解き始めると手がかりは変えられない → 埋めて完成を確かめる。
+//             サーバーは呼ばず、端末に 1 問だけ残り、入れ直しは確認の後だけ
 import { JSDOM } from "jsdom";
 import { loadBank, type WordEntry } from "../src/lib/bank";
 import { cellIndex, deriveSlots, scoreCells } from "../src/lib/grid";
@@ -848,6 +850,55 @@ const [rowA, rowB] = (() => {
   await tick();
   assert(dom2.root.querySelector('.hub-card[data-game="nanpure"]')!.textContent!.includes("未挑戦"), "手がかりだけの途中保存は「未挑戦」");
   console.log("[hub] OK");
+}
+// ---- ⑲ 紙の問題 ----
+{
+  const world = makeWorld();
+  const kv = memoryKV();
+  const { boot } = await import("../src/app/nanpure/paper");
+  const bootPaper = async () => {
+    const dom = setupDom("http://localhost/xword/nanpure/paper");
+    boot(dom.root, { api: world.api, storage: kv, now: () => NOW });
+    await tick();
+    return dom;
+  };
+  let dom = await bootPaper();
+  const status = () => dom.root.querySelector('[data-role="status"]')!.textContent ?? "";
+  assert(dom.root.querySelector('[data-action="start"]') !== null && dom.root.querySelector('[data-action="hint"]') === null, "紙の問題にヒントは無い");
+  const givenIdx = NGIV.flatMap((d, i) => (d > 0 ? [i] : []));
+  for (const i of givenIdx) await npPut(dom, i, NGIV[i]!);
+  // 入れ間違い（同じ行に同じ数字）があると解き始めない
+  const r0 = Math.floor(EMPTIES[0]! / 9);
+  const dup = givenIdx.find((i) => Math.floor(i / 9) === r0)!;
+  await npPut(dom, EMPTIES[0]!, NGIV[dup]!);
+  await npPress(dom, "start");
+  assert(dom.root.querySelector('[data-action="start"]') !== null && status().includes("同じ行・列・ブロック"), "ルール違反があれば解き始めない");
+  npCell(dom, EMPTIES[0]!).click();
+  await npPress(dom, "erase");
+  await npPress(dom, "start");
+  assert(dom.root.querySelector('[data-action="check"]')!.textContent === "完成を確かめる", "解き始めると「完成を確かめる」になる");
+  await npPut(dom, givenIdx[0]!, (NGIV[givenIdx[0]!]! % 9) + 1);
+  assert(npDigitText(dom, givenIdx[0]!) === String(NGIV[givenIdx[0]!]) && npCell(dom, givenIdx[0]!).classList.contains("is-given"), "解き始めたら手がかりは変えられない");
+  for (const i of EMPTIES.slice(0, 5)) await npPut(dom, i, NSOL[i]!);
+  dom = await bootPaper();
+  assert(npDigitText(dom, EMPTIES[0]!) === String(NSOL[EMPTIES[0]!]) && npCell(dom, givenIdx[0]!).classList.contains("is-given"), "開き直しても続きから（手がかりと入れた数字が残る）");
+  await npPress(dom, "check");
+  assert(status().includes("空いているマスが"), "空欄があれば完成ではない");
+  for (const i of EMPTIES.slice(5)) await npPut(dom, i, NSOL[i]!);
+  await npPress(dom, "check");
+  assert(dom.root.querySelector(".solved-panel") !== null, "全部埋まってルール違反が無ければ完成");
+  assert(world.calls.npCheck === 0 && world.calls.npHint === 0 && world.calls.npSync.length === 0, "サーバーは呼ばない");
+  assert(Object.keys(readResults(kv, NANPURE_RESULTS_KEY)).length === 0, "毎日の問題の記録には入らない");
+  const doc = dom.root.ownerDocument;
+  await npPress(dom, "new-paper");
+  doc.querySelector<HTMLElement>('#xw-confirm [data-confirm="no"]')!.click();
+  await tick();
+  assert(kv.get("xword:nanpure:paper:v1") !== null && dom.root.querySelector(".solved-panel") !== null, "「やめる」なら消さない");
+  await npPress(dom, "new-paper");
+  doc.querySelector<HTMLElement>('#xw-confirm [data-confirm="yes"]')!.click();
+  await tick();
+  assert(dom.root.querySelector('[data-action="start"]') !== null && npDigitText(dom, givenIdx[0]!) === "", "確認の後に空の盤面から入れ直す");
+  console.log("[nanpure: paper] OK");
 }
 void boardString;
 
