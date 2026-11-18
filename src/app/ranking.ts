@@ -1,31 +1,37 @@
-// ランキング（日ごと。?d=YYYY-MM-DD、無ければ今日）。誰でも見られる。連携中なら自分の行も出す（50 位より下でも）。
+// ランキング（ゲームごと・日ごと。?d=YYYY-MM-DD、無ければ今日）。誰でも見られる。連携中なら自分の行も出す（50 位より下でも）。
 // タイムはサーバーが測ったもの（その日に問題を最初に開いた時刻から完成まで。一時停止しても止まらない）。
 // 端末の記録は表示しないので、起動時の同期（syncOnBoot）はしない。
 import { addDays, fmtDateJa, fmtJstClock, fmtRankTime, isDateKey } from "../lib/date";
 import { errorKey } from "../lib/errors";
 import { clearLink, readLink } from "../lib/storage";
 import type { AppDeps, Ranking, RankingRow } from "../lib/types";
+import { CROSSWORD, type GameDef } from "./games";
+import type { BootFn } from "./real";
 import { BAD_CODE_NOTICE } from "./sync";
 import { puzzleHref, rankingHref } from "./routes";
 import { esc, link, notify } from "./ui";
 
-export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
-  const param = new URLSearchParams(window.location.search).get("d");
-  const date = param && isDateKey(param) ? param : null;
-  root.innerHTML = `<div class="ranking"><h1>ランキング</h1><p class="muted">読み込み中…</p></div>`;
-  const bookLink = readLink(deps.storage);
-  let r: Ranking;
-  try {
-    r = await deps.api.getRanking(date, bookLink?.code ?? null);
-  } catch (e) {
-    // 別の端末で作り直された・削除された。連携だけ外して、コードなしで表を出す（端末の記録は消さない）
-    if (!bookLink || errorKey(e) !== "BAD_CODE") throw e;
-    clearLink(deps.storage);
-    notify(BAD_CODE_NOTICE, { error: true });
-    r = await deps.api.getRanking(date, null);
-  }
-  root.innerHTML = pageHtml(r, readLink(deps.storage) !== null);
-}
+export const rankingBoot =
+  (game: GameDef): BootFn =>
+  async (root: HTMLElement, deps: AppDeps): Promise<void> => {
+    const param = new URLSearchParams(window.location.search).get("d");
+    const date = param && isDateKey(param) ? param : null;
+    root.innerHTML = `<div class="ranking"><h1>${game.label}のランキング</h1><p class="muted">読み込み中…</p></div>`;
+    const bookLink = readLink(deps.storage);
+    let r: Ranking;
+    try {
+      r = await game.ranking(deps, date, bookLink?.code ?? null);
+    } catch (e) {
+      // 別の端末で作り直された・削除された。連携だけ外して、コードなしで表を出す（端末の記録は消さない）
+      if (!bookLink || errorKey(e) !== "BAD_CODE") throw e;
+      clearLink(deps.storage);
+      notify(BAD_CODE_NOTICE, { error: true });
+      r = await game.ranking(deps, date, null);
+    }
+    root.innerHTML = pageHtml(game, r, readLink(deps.storage) !== null);
+  };
+
+export const boot = rankingBoot(CROSSWORD);
 
 function rowHtml(x: RankingRow, isMe: boolean): string {
   // 自分の行は色だけで区別しない（「あなた」と書く）
@@ -50,14 +56,14 @@ function meHtml(r: Ranking, linked: boolean): string {
   return `<p class="muted"><b>${esc(me.name)}</b> さんはこの日のランキングに載っていません（その日のうちに、連携した端末で問題を開いてから解いた記録だけが載ります）。</p>`;
 }
 
-function pageHtml(r: Ranking, linked: boolean): string {
+function pageHtml(game: GameDef, r: Ranking, linked: boolean): string {
   const isToday = r.date === r.today;
-  const href = (d: string) => rankingHref("crossword", d);
+  const href = (d: string) => rankingHref(game.key, d);
   const nav = [
     `<a href="${href(addDays(r.date, -1))}">‹ 前の日</a>`,
     r.date < r.today ? `<a href="${href(addDays(r.date, 1))}">次の日 ›</a>` : "",
-    isToday ? "" : `<a href="${rankingHref("crossword")}">今日のランキング</a>`,
-    `<a href="${puzzleHref("crossword", isToday ? null : r.date)}">この日の問題</a>`,
+    isToday ? "" : `<a href="${rankingHref(game.key)}">今日のランキング</a>`,
+    `<a href="${puzzleHref(game.key, isToday ? null : r.date)}">この日の問題</a>`,
   ]
     .filter(Boolean)
     .join("");
@@ -77,7 +83,7 @@ function pageHtml(r: Ranking, linked: boolean): string {
       <tbody>${rows}${below}</tbody>
     </table></div>`;
   return `<div class="ranking">
-    <h1>ランキング</h1>
+    <h1>${game.label}のランキング</h1>
     <p class="rank-date">${esc(fmtDateJa(r.date))}${isToday ? `<span class="archive-today">今日</span>` : ""}<span class="muted tnum">${r.total} 人</span></p>
     <nav class="rank-nav" aria-label="日付">${nav}</nav>
     ${meHtml(r, linked)}

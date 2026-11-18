@@ -40,6 +40,23 @@
   --toast-ink: #f7f3ea;
   --toast-error-bg: #b3261e;
 
+  /* ナンプレの盤面（黒マスが無いので、地は白いまま・線で区切る） */
+  --np-cell: #fffdf8;
+  --np-line: #c9c1b1; /* マスの区切り（飾り） */
+  --np-box: #1d1b17; /* ブロックの区切り・外枠 */
+  --np-given: #1d1b17;
+  --np-entry: #2155a3; /* 自分で入れた数字 */
+  --np-note: #5f584c;
+  --np-peer: #f1ebdf; /* カーソルの行・列・ブロック */
+  --np-same: #f6d7cc; /* カーソルと同じ数字 */
+  --np-cursor: #ffd166;
+  --np-cursor-ink: #1d1b17;
+  --np-conflict: #b3261e; /* ルール違反の数字 */
+  --np-hint: #cfe3ff; /* ヒントの 2 段目: 光らせるマスの地（地だけでは 3:1 に届かないので --np-hint-line の枠も付ける） */
+  --np-hint-ink: #1d1b17;
+  --np-hint-line: #2155a3;
+  --np-elim: #a8361b; /* ヒントの 2 段目: 枠で示すマス（点線） */
+
   --r-md: 12px;
   --r-sm: 8px;
   --shadow-card: 0 1px 4px rgb(40 30 10 / 0.12);
@@ -84,6 +101,22 @@
     --toast-bg: #efe8da;
     --toast-ink: #191714;
     --toast-error-bg: #ff8f84;
+
+    --np-cell: #24211d;
+    --np-line: #4a443b;
+    --np-box: #d9d1c0;
+    --np-given: #f3ecdf;
+    --np-entry: #93bcff;
+    --np-note: #c2b9a9;
+    --np-peer: #3a352e;
+    --np-same: #5a3529;
+    --np-cursor: #e6b54a;
+    --np-cursor-ink: #191714;
+    --np-conflict: #ff8f84;
+    --np-hint: #22405f;
+    --np-hint-ink: #f3ecdf;
+    --np-hint-line: #93bcff;
+    --np-elim: #f28b6e;
 
     --shadow-card: 0 1px 4px rgb(0 0 0 / 0.5);
   }
@@ -1000,6 +1033,14 @@ a {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
+.archive-tag {
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--ink-soft);
+}
 .archive-status {
   margin-left: auto;
   display: inline-flex;
@@ -1082,12 +1123,36 @@ a {
   align-items: center;
   min-block-size: var(--target);
 }
+.hub-paper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin: 1rem 0 0;
+}
+.hub-paper a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target);
+  font-weight: 700;
+}
+.hub-paper .muted {
+  font-size: 0.85rem;
+}
 .hub-note {
   margin-top: 1.25rem;
   font-size: 0.85rem;
 }
 
-/* ---- マイページの統計 ---- */
+/* ---- マイページの統計（ゲームごと。広い画面では横に並べる） ---- */
+.stats-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 0 1.25rem;
+}
+.stats-game h2 {
+  margin: 1rem 0 0;
+}
 .streak-hero {
   margin: 1rem 0 0.75rem;
   padding: 1rem 1.25rem;
@@ -1301,6 +1366,334 @@ a {
   .rank-table th,
   .rank-table td {
     padding: 0.4rem 0.3rem;
+  }
+}
+
+
+/* ==== ナンプレ ==== */
+.np-play {
+  /* マスの大きさ: 幅（100cqi）と、見えている高さ（fitBoard が書く --np-cell-h）の小さい方 */
+  --np-size: clamp(30px, min((100cqi - 8px) / 9, var(--np-cell-h, 52px)), 56px);
+}
+.np-level {
+  margin-left: 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: 0.05rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  color: var(--ink-soft);
+  vertical-align: middle;
+}
+.np-main {
+  display: grid;
+  gap: 1rem;
+}
+.np-board {
+  display: grid;
+  gap: 0.6rem;
+  justify-items: center;
+}
+.np-board > *,
+.np-side > * {
+  width: 100%;
+  max-width: calc(var(--np-size) * 9 + 6px);
+}
+.np-side {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: center;
+  width: 100%;
+}
+.np-grid {
+  display: grid;
+  grid-template-rows: repeat(9, var(--np-size));
+  width: calc(var(--np-size) * 9 + 6px);
+  border: 3px solid var(--np-box);
+  background: var(--np-box);
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.np-row {
+  display: grid;
+  grid-template-columns: repeat(9, var(--np-size));
+}
+.np-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  background: var(--np-cell);
+  border-right: 1px solid var(--np-line);
+  border-bottom: 1px solid var(--np-line);
+  cursor: pointer;
+  color: var(--np-entry);
+  font-size: calc(var(--np-size) * 0.56);
+  font-weight: 600;
+  line-height: 1;
+  outline: none;
+}
+.np-row > .np-cell:last-child {
+  border-right: 0;
+}
+.np-row:last-child > .np-cell {
+  border-bottom: 0;
+}
+.np-cell.bx-r {
+  border-right: 2px solid var(--np-box);
+}
+.np-cell.bx-b {
+  border-bottom: 2px solid var(--np-box);
+}
+.np-cell.is-given {
+  color: var(--np-given);
+  font-weight: 800;
+}
+.np-cell.is-peer {
+  background: var(--np-peer);
+}
+.np-cell.is-same {
+  background: var(--np-same);
+}
+/* 光らせるマスは地の色＋実線の枠、枠で示すマスは点線（色だけで区別しない） */
+.np-cell.is-hint {
+  background: var(--np-hint);
+  color: var(--np-hint-ink);
+  box-shadow: inset 0 0 0 3px var(--np-hint-line);
+}
+.np-cell.is-elim {
+  outline: 2px dashed var(--np-elim);
+  outline-offset: -5px;
+}
+/* カーソル: 地の色だけでは白マスと 3:1 に届かないので、クロスワードと同じく墨の枠も付ける */
+.np-cell.is-cursor {
+  background: var(--np-cursor);
+  color: var(--np-cursor-ink);
+  box-shadow: inset 0 0 0 2px var(--np-cursor-ink);
+}
+.np-cell:focus-visible {
+  box-shadow: inset 0 0 0 3px var(--accent-ink);
+}
+/* ルール違反: 色だけにしない（波線の下線） */
+.np-cell.is-conflict .np-digit {
+  color: var(--np-conflict);
+  text-decoration: underline wavy var(--np-conflict);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+/* 答え合わせの誤り: クロスワードと同じ地の色と取り消し線 */
+.np-cell.is-wrong {
+  background: var(--wrong-bg);
+}
+.np-cell.is-wrong .np-digit {
+  color: var(--wrong-ink);
+  text-decoration: line-through;
+  text-decoration-thickness: 2px;
+}
+/* ヒントで入れた数字: 右上の三角（クロスワードと同じ印） */
+.np-cell.is-revealed::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-style: solid;
+  border-width: 0 calc(var(--np-size) * 0.22) calc(var(--np-size) * 0.22) 0;
+  border-color: transparent var(--accent) transparent transparent;
+}
+.np-digit:empty {
+  display: none;
+}
+.np-notes {
+  position: absolute;
+  inset: 2px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  place-items: center;
+  font-size: max(9px, calc(var(--np-size) * 0.24));
+  font-weight: 600;
+  color: var(--np-note);
+  pointer-events: none;
+}
+.np-cell:not(:has(.np-digit:empty)) .np-notes {
+  display: none;
+}
+.np-notes .is-same {
+  color: var(--np-cursor-ink);
+  background: var(--np-cursor);
+  border-radius: 3px;
+  font-weight: 800;
+}
+/* 数字パッド */
+.np-pad {
+  display: grid;
+  gap: 0.4rem;
+}
+.np-digits {
+  display: grid;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+.np-pad-digit {
+  display: grid;
+  justify-items: center;
+  gap: 0;
+  padding: 0.3rem 0 0.2rem;
+  min-block-size: max(var(--target), 2.9rem);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.np-pad-digit:hover {
+  background: var(--surface-2);
+}
+.np-pad-d {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.1;
+}
+.np-pad-left {
+  font-size: 0.68rem;
+  color: var(--ink-soft);
+}
+.np-pad-digit.is-done {
+  opacity: 0.45;
+}
+/* メモで入れる間は、数字を小さく・枠を点線に（色だけにしない） */
+.np-pad.is-note .np-pad-digit {
+  border-style: dashed;
+}
+.np-pad.is-note .np-pad-d {
+  font-size: 0.95rem;
+}
+.np-pad-tools {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.25rem;
+}
+.np-tool {
+  min-block-size: var(--target);
+  padding: 0.35rem 0.25rem;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.np-tool:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.np-tool:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.np-tool[aria-pressed="true"] {
+  background: var(--accent-ink);
+  border-color: var(--accent-ink);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+/* ヒントの欄 */
+.np-hint p {
+  margin: 0.2rem 0;
+  font-size: 0.92rem;
+}
+.np-hint-stage {
+  font-weight: 800;
+  color: var(--accent-ink);
+}
+.np-hint-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 1rem;
+  font-size: 0.82rem;
+}
+.np-hint-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.np-key {
+  display: inline-block;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 3px;
+  vertical-align: middle;
+}
+.np-key.is-hint {
+  background: var(--np-hint);
+  box-shadow: inset 0 0 0 3px var(--np-hint-line);
+}
+.np-key.is-elim {
+  outline: 2px dashed var(--np-elim);
+  outline-offset: -3px;
+  background: var(--np-cell);
+}
+.play-main.is-paused > .np-board {
+  visibility: hidden;
+}
+.play.is-loading .np-cell {
+  cursor: default;
+  background: var(--surface-2);
+}
+.np-levels dt {
+  min-width: 3em;
+}
+/* 広い画面: 盤面の右に数字パッドと操作（クロスワードの .play-main の 2 カラム指定は打ち消す） */
+@container play (inline-size >= 44rem) {
+  .play-main.np-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .np-board {
+    grid-template-columns: auto minmax(15rem, 20rem);
+    align-items: start;
+    justify-content: center;
+    gap: 1.25rem;
+  }
+  .np-board > .np-grid {
+    width: calc(var(--np-size) * 9 + 6px);
+  }
+  .np-side {
+    max-width: none;
+  }
+  .np-side > * {
+    max-width: none;
+  }
+  /* 横に余裕があるので、数字は電卓のように 3×3 で大きく */
+  .np-digits {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.4rem;
+  }
+  .np-pad-digit {
+    min-block-size: 3.6rem;
+  }
+  .np-pad-d {
+    font-size: 1.6rem;
+  }
+  .np-pad-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .np-grid.is-celebrate .np-cell.is-solved {
+    animation: np-pop 0.45s ease-out both;
+    animation-delay: calc(var(--d, 0) * 40ms);
+  }
+}
+@keyframes np-pop {
+  0% {
+    scale: 1;
+  }
+  50% {
+    scale: 1.08;
+    background: var(--ok-bg);
+  }
+  100% {
+    scale: 1;
   }
 }
 

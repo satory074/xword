@@ -3,9 +3,11 @@
 // 状態は端末の記録（localStorage）から出す。サーバーに聞くのは同期だけ。
 import { fmtDateJa, fmtDuration, jstDateKey } from "../lib/date";
 import { BLACK, EMPTY } from "../lib/grid";
+import { LEVEL_NAME, levelForDate, type Level } from "../lib/nanpure/level";
+import { readNanpureProgress } from "../lib/nanpure/storage";
 import { legacyTarget } from "../lib/routes";
 import { computeStats } from "../lib/stats";
-import { readProgress, readResults } from "../lib/storage";
+import { NANPURE_RESULTS_KEY, readProgress, readResults } from "../lib/storage";
 import type { AppDeps, LocalResult } from "../lib/types";
 import { archiveHref, puzzleHref, rankingHref, type GameKey } from "./routes";
 import { syncOnBoot } from "./sync";
@@ -29,9 +31,40 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
     window.location.replace(link(target));
     return;
   }
-  await syncOnBoot(deps);
+  await syncOnBoot(deps, ["crossword", "nanpure"]);
   const today = jstDateKey(deps.now());
-  root.innerHTML = hubHtml(today, [crosswordCard(deps, today)]);
+  root.innerHTML = hubHtml(today, [crosswordCard(deps, today), await nanpureCard(deps, today)], paperLinkHtml());
+}
+
+async function nanpureCard(deps: AppDeps, today: string): Promise<HubCard> {
+  const results = readResults(deps.storage, NANPURE_RESULTS_KEY);
+  const progress = readNanpureProgress(deps.storage, today);
+  // 段階と手がかりはサーバーの問題から（読めなければ段階は曜日の決まりから）
+  let level: Level = levelForDate(today);
+  let givens: string | null = null;
+  try {
+    const r = await deps.api.nanpure.get(null);
+    if (r.puzzle) {
+      level = r.puzzle.level as Level;
+      givens = r.puzzle.givens;
+    }
+  } catch {
+    // 段階の表示だけなので、失敗しても入口は出す
+  }
+  // 途中保存は開いて 10 秒たつと手がかりだけでも書かれるので、手がかりと違う数字かメモがあるときだけ「途中」
+  const started = !!progress && (progress.notes.some(Boolean) || givens === null || progress.cells !== givens);
+  return {
+    game: "nanpure",
+    title: "ナンプレ",
+    sub: `9×9・${LEVEL_NAME[level] ?? ""}`,
+    result: results[today] ?? null,
+    started,
+    streak: streakOf(results, today),
+  };
+}
+
+function paperLinkHtml(): string {
+  return `<p class="hub-paper"><a href="${link("nanpure/paper")}">紙のナンプレを入れて解く →</a><span class="muted">新聞や本の問題を入れると、メモ・ルール違反の表示などを使って解けます</span></p>`;
 }
 
 function crosswordCard(deps: AppDeps, today: string): HubCard {

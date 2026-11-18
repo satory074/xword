@@ -1,6 +1,6 @@
 // 盤面ページ（今日 / ?d=YYYY-MM-DD）。盤面・カギ・入力・答え合わせ・ヒント・完了表示。
 // 解答はサーバーにしかない。答え合わせは api.checkGrid、ヒントは api.revealCell（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。
-import { fmtDateJa, fmtDuration, fmtRankTime, fmtRemaining, isDateKey, jstDateKey, msUntilNextJstMidnight } from "../lib/date";
+import { fmtDateJa, fmtDuration, fmtRemaining, isDateKey, jstDateKey, msUntilNextJstMidnight } from "../lib/date";
 import { errorKey } from "../lib/errors";
 import { BLACK, CELLS, cellIndex, deriveSlots, EMPTY, SIZE, type Dir, type Slot } from "../lib/grid";
 import { isGridKana } from "../lib/kana";
@@ -9,7 +9,6 @@ import { shareText } from "../lib/share";
 import { computeStats } from "../lib/stats";
 import {
   betterSolve,
-  clearLink,
   clearProgress,
   readProgress,
   readResults,
@@ -17,7 +16,7 @@ import {
   writeResult,
   type Progress,
 } from "../lib/storage";
-import type { AppDeps, Link, LocalResult, PublicPuzzle, Ranking } from "../lib/types";
+import type { AppDeps, Link, LocalResult, PublicPuzzle } from "../lib/types";
 import {
   actionFromEvent,
   keyboardHtml,
@@ -28,9 +27,11 @@ import {
   type KbMode,
   type KeyAction,
 } from "./keyboard";
-import { BAD_CODE_NOTICE, syncOnBoot } from "./sync";
-import { archiveHref, puzzleHref, rankingHref, shareUrl } from "./routes";
-import { announce, closeDialog, errorMessage, esc, finePointer, link, notify, openDialog, supportsPopover, togglePopover } from "./ui";
+import { renderRankPanel } from "./rankpanel";
+import { dropLinkIfBad, withLink } from "./serverlink";
+import { syncOnBoot } from "./sync";
+import { archiveHref, puzzleHref, shareUrl } from "./routes";
+import { announce, closeDialog, errorMessage, esc, finePointer, notify, openDialog, supportsPopover, togglePopover } from "./ui";
 
 interface PlaySlot extends Slot {
   clue: string;
@@ -330,12 +331,7 @@ class PlayView {
       .then((r) => {
         if (r.opened && r.named && !this.s.solved) this.setRankClockNote(true);
       })
-      .catch((e) => {
-        if (errorKey(e) !== "BAD_CODE" || this.s.link?.code !== code) return;
-        clearLink(this.deps.storage);
-        this.s.link = null;
-        notify(BAD_CODE_NOTICE, { error: true });
-      });
+      .catch((e) => dropLinkIfBad(this.deps, this.s, code, e));
   }
 
   private setRankClockNote(shown: boolean): void {
@@ -682,45 +678,18 @@ class PlayView {
     }
   }
 
-  /**
-   * 完成パネルのランキング欄。未連携なら参加の案内だけ（サーバーを呼ばない）。
-   * 連携中: 載っていれば「今日 N 人中 M 位」、名前があるのに載っていなければ理由、名前が無ければ名前の付け方
-   */
+  /** 完成パネルのランキング欄（rankpanel.ts） */
   private async loadRank(justSolved: boolean): Promise<void> {
     const s = this.s;
     const box = this.root.querySelector<HTMLElement>('[data-role="rank"]');
     if (!box) return;
-    const rankHref = rankingHref("crossword", s.date);
-    const join = `<p class="muted">マイページで引き継ぎコードを発行して名前を付けると、ランキングに載ります。別の端末でも記録を続けられます（<a href="${link("mypage")}">マイページへ</a>）。</p>`;
-    if (!s.link) {
-      box.innerHTML = join;
-      return;
-    }
-    box.innerHTML = `<p class="muted">ランキングを読み込み中…</p>`;
-    let r: Ranking;
-    try {
-      r = await this.withLink((code) => this.deps.api.getRanking(s.date, code));
-    } catch {
-      box.innerHTML = `<p><a href="${rankHref}">ランキングを見る →</a></p>`;
-      return;
-    }
-    const me = r.me;
-    if (!s.link || !me) {
-      box.innerHTML = join; // 途中でコードが無効になり、連携が外れた
-    } else if (me.entry) {
-      const day = r.date === r.today ? "今日" : fmtDateJa(r.date).replace(/^\d+年/, "");
-      const msg = `${day} ${r.total} 人中 ${me.entry.rank} 位`;
-      box.innerHTML = `<p class="solved-rank-line"><b class="tnum">${esc(msg)}</b>
-          <span class="muted">（ランキングのタイム <span class="tnum">${fmtRankTime(me.entry.sec)}</span>）</span></p>
-        <p><a href="${rankHref}">ランキングを見る →</a></p>`;
-      if (justSolved) announce(msg);
-    } else if (r.date !== r.today) {
-      box.innerHTML = `<p><a href="${rankHref}">この日のランキングを見る →</a></p>`;
-    } else if (me.name) {
-      box.innerHTML = `<p class="muted">この記録はランキングの対象外です（その日のうちに、連携した端末で問題を開いてから解いた記録だけが載ります）。<a href="${rankHref}">ランキングを見る →</a></p>`;
-    } else {
-      box.innerHTML = `<p class="muted">マイページで名前を付けると、ランキングに載ります（<a href="${link("mypage")}">名前を付ける</a>・<a href="${rankHref}">ランキングを見る</a>）。</p>`;
-    }
+    await renderRankPanel(box, {
+      game: "crossword",
+      date: s.date,
+      linked: () => s.link !== null,
+      fetch: () => this.withLink((code) => this.deps.api.getRanking(s.date, code)),
+      justSolved,
+    });
   }
 
   /** 次の問題（JST 0:00）までの残り時間。日付が変わったら新しい問題へのリンクにする */
@@ -1192,17 +1161,8 @@ class PlayView {
    * 連携中ならコード付きで呼ぶ。コードが無効（BAD_CODE）なら連携を外し、コードなしで 1 回だけやり直す
    * （答え合わせ・ヒントは記録帳がなくても使えるべき。端末の記録は消さない）
    */
-  private async withLink<T>(call: (code: string | null) => Promise<T>): Promise<T> {
-    const code = this.s.link?.code ?? null;
-    try {
-      return await call(code);
-    } catch (e) {
-      if (!code || errorKey(e) !== "BAD_CODE") throw e;
-      clearLink(this.deps.storage);
-      this.s.link = null;
-      notify(BAD_CODE_NOTICE, { error: true });
-      return await call(null);
-    }
+  private withLink<T>(call: (code: string | null) => Promise<T>): Promise<T> {
+    return withLink(this.deps, this.s, call);
   }
 
   private async check(): Promise<void> {

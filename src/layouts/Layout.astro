@@ -12,9 +12,12 @@ interface Props {
   game?: GameKey;
   description?: string;
 }
-const { title, page, game, description = "毎日1問、7×7のカタカナクロスワード。引き継ぎコードで端末をまたいで記録を残せます。" } = Astro.props;
+const { title, page, game, description = "毎日1問、7×7のカタカナクロスワードと9×9のナンプレ。引き継ぎコードで端末をまたいで記録を残せます。" } = Astro.props;
 const base = import.meta.env.BASE_URL.endsWith("/") ? import.meta.env.BASE_URL : `${import.meta.env.BASE_URL}/`;
-const GAMES: { key: GameKey; label: string }[] = [{ key: "crossword", label: "クロスワード" }];
+const GAMES: { key: GameKey; label: string }[] = [
+  { key: "crossword", label: "クロスワード" },
+  { key: "nanpure", label: "ナンプレ" },
+];
 const SUB: Record<GameKey, { key: PageKey; label: string; path: string }[]> = {
   crossword: [
     { key: "today", label: "今日の問題", path: "" },
@@ -69,7 +72,7 @@ const gameLabel = GAMES.find((g) => g.key === game)?.label ?? "";
     </main>
     <footer class="site-footer">
       <div class="wrap">
-        <p>xword — 毎日 0 時（日本時間）に新しい 7×7 のカタカナクロスワード。遊び方は問題ページの ⋯ メニューから。</p>
+        <p>xword — 毎日 0 時（日本時間）に、7×7 のカタカナクロスワードと 9×9 のナンプレが 1 問ずつ出ます。遊び方は問題ページの ⋯ メニューから。</p>
       </div>
     </footer>
     <!-- 通知: 見た目のトーストと、読み上げ用のライブ領域（ページ読み込み時から置いておく。ui.ts の notify / announce） -->

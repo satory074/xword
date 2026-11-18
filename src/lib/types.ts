@@ -23,7 +23,7 @@ export interface PublicPuzzle {
 }
 
 export interface CheckResult {
-  /** 49 文字: '1' 正解 / '0' 誤り / '_' 空欄 / '#' 黒 */
+  /** クロスワードは 49 文字: '1' 正解 / '0' 誤り / '_' 空欄 / '#' 黒。ナンプレは 81 文字で '#' の代わりに 'g'（手がかり） */
   mask: string;
   correct: number;
   total: number;
@@ -105,6 +105,47 @@ export interface Api {
   getRanking(date: string | null, code: string | null): Promise<Ranking>;
   /** ランキングの名前を付ける・変える・消す（null）。サーバーが正規化した名前（または null）を返す */
   setRankingName(code: string, name: string | null): Promise<string | null>;
+  /** ナンプレ（007 の nanpure_* RPC）。記録帳（コード・名前）はクロスワードと共通 */
+  nanpure: NanpureApi;
+}
+
+/** 配信用のナンプレ（解答を含まない） */
+export interface NanpurePublic {
+  date: string;
+  /** 81 文字。'0' が空欄 */
+  givens: string;
+  /** 1 初級 / 2 中級 / 3 上級 / 4 難問 */
+  level: number;
+}
+
+export interface NanpureResponse {
+  date: string;
+  puzzle: NanpurePublic | null;
+}
+
+export interface NanpureDateList extends DateList {
+  /** 公開済みの日付 → 段階 */
+  levels: Record<string, number>;
+}
+
+/** ヒントの前の確認（mask は CheckResult と同じ記号。'0' が誤り） */
+export interface NanpureHintCheck {
+  mask: string;
+  wrong: number;
+  /** 連携中のみ: サーバーに記録されたヒント数 */
+  hints: number | null;
+}
+
+export interface NanpureApi {
+  get(date: string | null): Promise<NanpureResponse>;
+  listDates(): Promise<NanpureDateList>;
+  /** mask は 81 文字: 'g' 手がかり / '1' 正解 / '0' 誤り / '_' 空欄 */
+  check(date: string, cells: string, durationSec: number, code: string | null): Promise<CheckResult>;
+  hint(date: string, cells: string, code: string | null): Promise<NanpureHintCheck>;
+  /** 記録帳へ端末のナンプレの記録を合流し、確定した全行を返す（記録帳の作成はクロスワードの createBook） */
+  sync(code: string, items: SyncItem[]): Promise<BookSync>;
+  open(date: string, code: string): Promise<OpenResult>;
+  ranking(date: string | null, code: string | null): Promise<Ranking>;
 }
 
 /** open_puzzle の結果。opened: 今日の時計が動いている / named: ランキングの名前がある（＝参加中） */

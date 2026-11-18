@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="ナンプレ — xword" page="today" game="nanpure" description="毎日1問、9×9のナンプレ。曜日で難しさが変わり、どの問題も理屈だけで解けます。">
+  <script>
+    import { boot } from "../../app/nanpure/daily";
+    import { start } from "../../app/real";
+    start(boot);
+  </script>
+</Layout>

@@ -1,0 +1,12 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="ナンプレのランキング — xword" page="ranking" game="nanpure">
+  <script>
+    import { NANPURE } from "../../app/games";
+    import { rankingBoot } from "../../app/ranking";
+    import { start } from "../../app/real";
+    start(rankingBoot(NANPURE));
+  </script>
+</Layout>

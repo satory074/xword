@@ -4,7 +4,7 @@
 // 名前の検査（文字の種類・長さ・NG 語）はサーバーだけが行う。こちらは送って、返ってきた正規化済みの名前を出す。
 import { jstDateKey } from "../lib/date";
 import { errorKey } from "../lib/errors";
-import { clearLink, readResults, writeLink } from "../lib/storage";
+import { clearLink, NANPURE_RESULTS_KEY, readResults, RESULTS_KEY, writeLink } from "../lib/storage";
 import { computeStats } from "../lib/stats";
 import type { AppDeps, Link } from "../lib/types";
 import { BAD_CODE_NOTICE, issueCode, linkWithCode, syncOnBoot } from "./sync";
@@ -50,7 +50,7 @@ const CONFIRM: Record<"rotate" | "unlink" | "delete" | "nameRemove", ConfirmOpti
 };
 
 export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
-  const v: View = { link: await syncOnBoot(deps), shown: false, busy: false, name: null, nameStatus: "loading", nameDraft: "" };
+  const v: View = { link: await syncOnBoot(deps, ["crossword", "nanpure"]), shown: false, busy: false, name: null, nameStatus: "loading", nameDraft: "" };
   const render = () => {
     root.innerHTML = pageHtml(deps, v);
   };
@@ -174,20 +174,21 @@ export async function boot(root: HTMLElement, deps: AppDeps): Promise<void> {
   }
 }
 
-function pageHtml(deps: AppDeps, v: View): string {
-  const results = readResults(deps.storage);
+/** ゲーム 1 つ分の連続日数と統計（記録はゲームごと） */
+function statsHtml(deps: AppDeps, game: "crossword" | "nanpure"): string {
+  const results = readResults(deps.storage, game === "crossword" ? RESULTS_KEY : NANPURE_RESULTS_KEY);
   const stats = computeStats(
     Object.entries(results).map(([date, r]) => ({ date, solved: r.solved, reveals: r.reveals })),
     jstDateKey(deps.now()),
   );
   const tile = (label: string, value: number) =>
     `<div class="stat-tile"><dt class="stat-label">${label}</dt><dd class="stat-value tnum">${value}<span class="stat-unit">日</span></dd></div>`;
-  return `<div class="mypage">
-    <h1>マイページ</h1>
-    <p class="muted">${v.link ? "記録はこの端末と、引き継ぎコードの記録帳（サーバー）にあります。" : "記録はこの端末だけにあります。"}</p>
+  const label = game === "crossword" ? "クロスワード" : "ナンプレ";
+  return `<section class="stats-game" data-game="${game}" aria-labelledby="xw-stats-${game}">
+    <h2 id="xw-stats-${game}">${label}</h2>
     <div class="streak-hero card">
       <p class="streak-label">いまの連続</p>
-      <p class="streak-value tnum">${stats.currentStreak}<span class="stat-unit">日</span></p>
+      <p class="streak-value tnum" data-role="streak-${game}">${stats.currentStreak}<span class="stat-unit">日</span></p>
       <p class="muted">${stats.currentStreak > 0 ? "過去の問題を解いても、抜けた日を埋められます" : "今日の問題を解くと 1 日目"}</p>
     </div>
     <dl class="stat-grid">
@@ -196,6 +197,14 @@ function pageHtml(deps: AppDeps, v: View): string {
       ${tile("最長の連続", stats.maxStreak)}
       ${tile("挑戦した日", stats.played)}
     </dl>
+  </section>`;
+}
+
+function pageHtml(deps: AppDeps, v: View): string {
+  return `<div class="mypage">
+    <h1>マイページ</h1>
+    <p class="muted">${v.link ? "記録はこの端末と、引き継ぎコードの記録帳（サーバー）にあります。" : "記録はこの端末だけにあります。"}</p>
+    <div class="stats-games">${statsHtml(deps, "crossword")}${statsHtml(deps, "nanpure")}</div>
     <section class="card pad transfer" data-role="transfer" aria-labelledby="xw-transfer-title">
       <h2 id="xw-transfer-title" tabindex="-1">端末の引き継ぎ</h2>
       ${v.link ? linkedHtml(v.link, v) : unlinkedHtml()}
@@ -213,7 +222,7 @@ function linkedHtml(link: Link, v: View): string {
       <button type="button" class="btn btn-sm" data-action="copy">コピー</button>
     </div>
     <ul class="transfer-notes">
-      <li>別の端末のマイページでこのコードを入力すると、同じ記録を使えます。</li>
+      <li>別の端末のマイページでこのコードを入力すると、同じ記録を使えます（クロスワードとナンプレの両方）。</li>
       <li>コードを知っている人は誰でもこの記録を読み書きできます。人に見せないでください。</li>
       <li>この端末の記録が消えても、コードがあれば戻せます。スクリーンショットやパスワード管理アプリに控えてください。</li>
     </ul>
@@ -248,7 +257,7 @@ function rankingNameHtml(v: View): string {
       </div>
     </form>
     <ul class="transfer-notes">
-      <li>ランキングは誰でも見られます。載るのは、名前・タイム・ヒント数・答え合わせ回数・解いた時刻です。</li>
+      <li>名前はクロスワードとナンプレのランキングで共通です。ランキングは誰でも見られます。載るのは、名前・タイム・ヒント数・答え合わせ回数・解いた時刻です。</li>
       <li>載るのは、その日のうちに、連携した端末で問題を開いてから解いた記録です。タイムは最初に開いた時刻から完成までをサーバーが測り、一時停止しても止まりません。</li>
       <li>名前を変えると過去の日の表示も新しい名前になり、消すと全部の日から外れます。名前を付ける前に解いた日の記録も載ります。</li>
       <li>同じ名前の人がいることがあります。</li>

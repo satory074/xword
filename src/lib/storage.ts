@@ -3,6 +3,8 @@
 import type { KV, Link, LocalResult, SolveRow } from "./types";
 
 export const RESULTS_KEY = "xword:results:v1";
+/** ナンプレの結果（日付は両方のゲームで重なるので、必ず別のキーに置く） */
+export const NANPURE_RESULTS_KEY = "xword:nanpure:results:v1";
 export const progressKey = (date: string): string => `xword:progress:v1:${date}`;
 
 export type ResultsMap = Record<string, LocalResult>;
@@ -43,8 +45,8 @@ export function clearProgress(kv: KV, date: string): void {
   kv.remove(progressKey(date));
 }
 
-export function readResults(kv: KV): ResultsMap {
-  const raw = kv.get(RESULTS_KEY);
+export function readResults(kv: KV, key: string = RESULTS_KEY): ResultsMap {
+  const raw = kv.get(key);
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -70,35 +72,38 @@ export function readResults(kv: KV): ResultsMap {
   }
 }
 
-export function writeResults(kv: KV, map: ResultsMap): void {
-  kv.set(RESULTS_KEY, JSON.stringify(map));
+export function writeResults(kv: KV, map: ResultsMap, key: string = RESULTS_KEY): void {
+  kv.set(key, JSON.stringify(map));
 }
 
-export function writeResult(kv: KV, date: string, result: LocalResult): void {
-  const map = readResults(kv);
+export function writeResult(kv: KV, date: string, result: LocalResult, key: string = RESULTS_KEY): void {
+  const map = readResults(kv, key);
   map[date] = result;
-  writeResults(kv, map);
+  writeResults(kv, map, key);
 }
 
 /** その記録帳へ未同期の結果 */
-export function unsyncedFor(kv: KV, bookId: string): [string, LocalResult][] {
-  return Object.entries(readResults(kv)).filter(([, r]) => !r.syncedTo.includes(bookId));
+export function unsyncedFor(kv: KV, bookId: string, key: string = RESULTS_KEY): [string, LocalResult][] {
+  return Object.entries(readResults(kv, key)).filter(([, r]) => !r.syncedTo.includes(bookId));
 }
 
-export function markSynced(kv: KV, bookId: string, dates: string[]): void {
-  const map = readResults(kv);
+export function markSynced(kv: KV, bookId: string, dates: string[], key: string = RESULTS_KEY): void {
+  const map = readResults(kv, key);
   for (const d of dates) {
     const r = map[d];
     if (r && !r.syncedTo.includes(bookId)) r.syncedTo = [...r.syncedTo, bookId];
   }
-  writeResults(kv, map);
+  writeResults(kv, map, key);
 }
 
-/** サーバーの行を真実として端末の結果一覧へ反映（他端末の記録もここで取り込まれる。入力途中はローカルのまま） */
-export function applyServerRows(kv: KV, bookId: string, rows: SolveRow[]): void {
-  const map = readResults(kv);
+/**
+ * サーバーの行を真実として端末の結果一覧へ反映（他端末の記録もここで取り込まれる。入力途中はローカルのまま）。
+ * key はそのゲームの結果のキー（間違えると同じ日付のもう一方のゲームの記録を上書きする）
+ */
+export function applyServerRows(kv: KV, bookId: string, rows: SolveRow[], key: string = RESULTS_KEY): void {
+  const map = readResults(kv, key);
   for (const row of rows) map[row.puzzleDate] = resultFromRow(row, bookId);
-  writeResults(kv, map);
+  writeResults(kv, map, key);
 }
 
 // ---- 引き継ぎコードの連携（xword:link:v1）。code は記録帳を読み書きできる鍵なので、共有テキスト等に混ぜない ----

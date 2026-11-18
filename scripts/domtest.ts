@@ -11,12 +11,21 @@
 //           ⑩完成パネル: 載っていれば「今日 N 人中 M 位」、名前なし・未連携は参加の案内（未連携ならサーバーを呼ばない）
 //           ⑪マイページの名前: 連携中だけ出す。入力をそのまま送り、サーバーが返した名前を出す。拒否されても入力は残る。消すのは確認の後だけ
 //           ⑫ランキングページ: 名前はエスケープ、自分の行は 50 位より下でも出て「あなた」と書く、0 人の表示、BAD_CODE なら連携を外してコードなしで出す
+// ナンプレ: ⑬数字はカーソルのマスに入り、問題の数字は変えられない。メモは数字を入れると同じ行・列・ブロックから消え、元に戻す・やり直すで戻る
+//           ⑭ルール違反は色と印（is-conflict）で即時に出て、直すと消える。カーソルの行・列・ブロックと同じ数字を強調し、残り個数が減る
+//           ⑮答え合わせで誤りマスに印、書き換えると消える。全部正しく埋めて答え合わせで完成（結果はナンプレのキーに残る）
+//           ⑯ヒントは押すたびにサーバーで確かめ、間違いがあれば印だけ（1 回と数える）、無ければ 1→2→3 段と進み 3 段目で正しい数字が入る
+//           ⑰2 つのゲームの記録は同じ日付でも互いを上書きしない。ナンプレの同期が失敗しても端末の記録と連携は残り、次に送り直す
+//           ⑱入口: 今日の 2 問のカードが端末の記録どおりの状態を出す
 import { JSDOM } from "jsdom";
 import { loadBank, type WordEntry } from "../src/lib/bank";
 import { cellIndex, deriveSlots, scoreCells } from "../src/lib/grid";
 import { toHiragana } from "../src/lib/kana";
 import { createRng } from "../src/lib/rng";
-import { memoryKV, progressKey, readLink, readResults, writeLink, writeResult } from "../src/lib/storage";
+import { memoryKV, NANPURE_RESULTS_KEY, progressKey, readLink, readResults, writeLink, writeResult } from "../src/lib/storage";
+import { boardString, parseBoard } from "../src/lib/nanpure/board";
+import { scoreNanpure } from "../src/lib/nanpure/score";
+import { generateNanpure } from "./nanpure/generate";
 import type { Api, AppDeps, KV, Ranking, SolveRow, SyncItem } from "../src/lib/types";
 import { readTemplates } from "./gen/bankio";
 import { generatePuzzle } from "./gen/generate";
@@ -58,6 +67,7 @@ const DATE = "2027-05-01";
 const gen = generatePuzzle(DATE, bank, readTemplates(), emptyHistory());
 const NOW = Date.UTC(2027, 4, 1, 3, 0); // JST 2027-05-01 12:00
 const slots = deriveSlots(gen.spec.grid);
+const NP = generateNanpure(DATE); // 2027-05-01 は土曜 = 上級
 
 // ---- フェイク ----
 interface World {
@@ -70,8 +80,13 @@ interface World {
     open: { date: string; code: string }[];
     rankingCodes: (string | null)[];
     names: (string | null)[];
+    npCheck: number;
+    npHint: number;
+    npSync: SyncItem[][];
+    npOpen: number;
   };
   rows: SolveRow[];
+  npRows: SolveRow[];
 }
 const emptyRanking = (date: string | null, code: string | null): Ranking => ({
   date: date ?? DATE,
@@ -84,8 +99,9 @@ const emptyRanking = (date: string | null, code: string | null): Ranking => ({
  * badCode: コード付きの呼び出しを BAD_CODE で拒否する（別端末で作り直された状態）
  * named: open_puzzle が「名前あり（参加中）」と返す / ranking: get_ranking の返り値
  */
-function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking } = {}): World {
-  const calls: World["calls"] = { check: 0, reveal: 0, sync: [], checkCodes: [], open: [], rankingCodes: [], names: [] };
+function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking; npSyncFail?: boolean } = {}): World {
+  const calls: World["calls"] = { check: 0, reveal: 0, sync: [], checkCodes: [], open: [], rankingCodes: [], names: [], npCheck: 0, npHint: 0, npSync: [], npOpen: 0 };
+  const npRows: SolveRow[] = [];
   const bad = (code: string | null) => {
     if (code && opts.badCode) throw new Error("BAD_CODE");
   };
@@ -153,8 +169,52 @@ function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking
       if (name?.includes("ダメ")) throw new Error("NG_NAME");
       return name === null ? null : name.normalize("NFKC").trim(); // サーバーの正規化の代わり（全角にそろえる）
     },
+    nanpure: {
+      async get(date) {
+        const d = date ?? DATE;
+        return { date: d, puzzle: d === DATE ? { date: DATE, givens: NP.givens, level: NP.level } : null };
+      },
+      async listDates() {
+        return { dates: [DATE], levels: { [DATE]: NP.level }, latest: DATE, today: DATE };
+      },
+      async check(date, cells, _dur, code) {
+        calls.npCheck++;
+        bad(code);
+        assert(date === DATE, "nanpure.check の日付");
+        const sc = scoreNanpure(NP.solution, NP.givens, cells);
+        if (!sc) throw new Error("INVALID_CELLS");
+        return { ...sc, solved: sc.correct === sc.total, checks: null };
+      },
+      async hint(_date, cells, code) {
+        calls.npHint++;
+        bad(code);
+        const sc = scoreNanpure(NP.solution, NP.givens, cells);
+        if (!sc) throw new Error("INVALID_CELLS");
+        return { mask: sc.mask, wrong: [...sc.mask].filter((c) => c === "0").length, hints: null };
+      },
+      async sync(code, items) {
+        bad(code);
+        calls.npSync.push(items);
+        if (opts.npSyncFail) throw new Error("ネットワークに接続できません");
+        for (const it of items) {
+          const sc = scoreNanpure(NP.solution, NP.givens, it.cells)!;
+          npRows.push({ puzzleDate: it.date, cells: it.cells, correctCells: sc.correct, totalCells: sc.total, solved: sc.correct === sc.total,
+            checks: it.checks, reveals: it.reveals, durationSec: it.durationSec, solvedAt: it.solvedAt });
+        }
+        return { bookId: "b1", code, solves: npRows };
+      },
+      async open(_date, code) {
+        calls.npOpen++;
+        bad(code);
+        return { opened: true, named: opts.named ?? false };
+      },
+      async ranking(date, code) {
+        bad(code);
+        return opts.ranking ?? emptyRanking(date, code);
+      },
+    },
   };
-  return { api, calls, rows };
+  return { api, calls, rows, npRows };
 }
 
 // ---- jsdom ----
@@ -603,6 +663,193 @@ const solveAll = async (dom: ReturnType<typeof setupDom>) => {
   assert(dom3.root.querySelector('[data-role="rank-empty"]') !== null, "読み直した表を出す");
   console.log("[ranking: page] OK");
 }
+
+// ==== ナンプレ ====
+const NGIV = parseBoard(NP.givens);
+const NSOL = parseBoard(NP.solution);
+const EMPTIES = NGIV.flatMap((d, i) => (d === 0 ? [i] : []));
+async function bootNanpure(deps: AppDeps) {
+  const { boot } = await import("../src/app/nanpure/daily");
+  const dom = setupDom("http://localhost/xword/nanpure/");
+  await boot(dom.root, deps);
+  await tick();
+  return dom;
+}
+const npCell = (dom: ReturnType<typeof setupDom>, i: number) => dom.root.querySelector<HTMLElement>(`[data-cell="${i}"]`)!;
+const npDigitText = (dom: ReturnType<typeof setupDom>, i: number) => npCell(dom, i).querySelector(".np-digit")!.textContent ?? "";
+const npNotes = (dom: ReturnType<typeof setupDom>, i: number) => [...npCell(dom, i).querySelectorAll(".np-notes span")].map((x) => x.textContent).join("");
+const npPress = async (dom: ReturnType<typeof setupDom>, action: string, digit?: number) => {
+  dom.root.querySelector<HTMLElement>(`[data-action="${action}"]${digit ? `[data-digit="${digit}"]` : ""}`)!.click();
+  await tick();
+};
+const npPut = async (dom: ReturnType<typeof setupDom>, i: number, d: number) => {
+  npCell(dom, i).click();
+  await npPress(dom, "digit", d);
+};
+const npKey = (dom: ReturnType<typeof setupDom>, key: string, init: Record<string, unknown> = {}) => {
+  const KE = dom.root.ownerDocument.defaultView!.KeyboardEvent;
+  dom.root.querySelector<HTMLElement>('[data-role="grid"]')!.dispatchEvent(new KE("keydown", { key, bubbles: true, cancelable: true, ...init }));
+};
+/** 同じ行の空きマス 2 つ（メモの自動消しの検査用） */
+const [rowA, rowB] = (() => {
+  for (let r = 0; r < 9; r++) {
+    const e = EMPTIES.filter((i) => Math.floor(i / 9) === r);
+    if (e.length >= 2) return [e[0]!, e[1]!];
+  }
+  throw new Error("同じ行に空きマスが 2 つ無い");
+})();
+
+// ---- ⑬ 数字の入力・問題の数字は変えない・メモの自動消し・元に戻す / やり直す ----
+{
+  const world = makeWorld();
+  const kv = memoryKV();
+  const dom = await bootNanpure({ api: world.api, storage: kv, now: () => NOW });
+  assert(dom.root.querySelectorAll("[data-cell]").length === 81 && dom.root.querySelectorAll('[role="row"]').length === 9, "81 マス・9 行の grid");
+  assert(dom.root.querySelector('[data-role="level"]')?.textContent === "上級", "段階名を出す（土曜は上級）");
+  const given = NGIV.findIndex((d) => d > 0);
+  await npPut(dom, given, NGIV[given] === 9 ? 1 : 9);
+  assert(npDigitText(dom, given) === String(NGIV[given]), "問題の数字は変えられない");
+  // メモ: rowB に rowA の答えの数字をメモ → rowA にその数字を入れると rowB のメモから消える
+  const d = NSOL[rowA]!;
+  npCell(dom, rowB).click();
+  await npPress(dom, "note-mode");
+  await npPress(dom, "digit", d);
+  assert(npNotes(dom, rowB) === String(d) && npDigitText(dom, rowB) === "", "メモは小さく書き、数字は入らない");
+  await npPress(dom, "note-mode");
+  await npPut(dom, rowA, d);
+  assert(npDigitText(dom, rowA) === String(d) && npNotes(dom, rowB) === "", "数字を入れると同じ行のメモからその数字が消える");
+  await npPress(dom, "undo");
+  assert(npDigitText(dom, rowA) === "" && npNotes(dom, rowB) === String(d), "元に戻すと数字もメモも 1 回の操作の前に戻る");
+  await npPress(dom, "redo");
+  assert(npDigitText(dom, rowA) === String(d) && npNotes(dom, rowB) === "", "やり直すとまた入る");
+  // キーボード: 矢印で移動して数字キー、Shift+数字はメモ、Backspace で消す
+  npCell(dom, rowB).click();
+  npKey(dom, "5", { code: "Digit5" });
+  await tick();
+  assert(npDigitText(dom, rowB) === "5", "数字キーで入る");
+  npKey(dom, "Backspace");
+  npKey(dom, "%", { code: "Digit5", shiftKey: true });
+  await tick();
+  assert(npDigitText(dom, rowB) === "" && npNotes(dom, rowB) === "5", "Backspace で消え、Shift+数字はメモ");
+  console.log("[nanpure: input] OK");
+}
+
+// ---- ⑭ ルール違反の即時表示・強調・残り個数 ----
+{
+  const world = makeWorld();
+  const dom = await bootNanpure({ api: world.api, storage: memoryKV(), now: () => NOW });
+  // rowA と同じ行にある問題の数字を、rowA に入れる（答えとは比べずに、ルールだけで分かる違反）
+  const r = Math.floor(rowA / 9);
+  const givenInRow = Array.from({ length: 9 }, (_, c) => r * 9 + c).find((i) => NGIV[i]! > 0)!;
+  const before = dom.root.querySelector(`[data-role="left-${NGIV[givenInRow]}"]`)!.textContent;
+  await npPut(dom, rowA, NGIV[givenInRow]!);
+  assert(npCell(dom, rowA).classList.contains("is-conflict") && npCell(dom, givenInRow).classList.contains("is-conflict"), "重複した 2 マスに印");
+  assert(npCell(dom, rowA).getAttribute("aria-label")!.includes("重複"), "読み上げにも重複と出す（色だけにしない）");
+  assert(Number(dom.root.querySelector(`[data-role="left-${NGIV[givenInRow]}"]`)!.textContent) === Number(before) - 1, "残り個数が 1 減る");
+  assert(npCell(dom, givenInRow).classList.contains("is-same") && npCell(dom, r * 9 + ((rowA % 9) === 0 ? 1 : 0)).classList.contains("is-peer"),
+    "同じ数字と、カーソルの行のマスを強調");
+  await npPress(dom, "erase");
+  assert(!npCell(dom, rowA).classList.contains("is-conflict") && !npCell(dom, givenInRow).classList.contains("is-conflict"), "消すと印も消える");
+  console.log("[nanpure: rules] OK");
+}
+
+// ---- ⑮ 答え合わせ: 誤りに印 → 直すと消える → 全部正しく埋めて答え合わせで完成 ----
+{
+  const world = makeWorld();
+  const kv = memoryKV();
+  writeResult(kv, DATE, { cells: "x", correctCells: 1, totalCells: 9, solved: false, checks: 1, reveals: 0, durationSec: 5, solvedAt: null, syncedTo: [] });
+  const dom = await bootNanpure({ api: world.api, storage: kv, now: () => NOW });
+  const wrongAt = EMPTIES[0]!;
+  for (const i of EMPTIES) await npPut(dom, i, i === wrongAt ? (NSOL[i]! % 9) + 1 : NSOL[i]!);
+  await npPress(dom, "check");
+  assert(world.calls.npCheck === 1 && npCell(dom, wrongAt).classList.contains("is-wrong"), "誤りマスに印");
+  assert(dom.root.querySelectorAll(".np-cell.is-wrong").length === 1, "印は誤りマスだけ");
+  await npPut(dom, wrongAt, NSOL[wrongAt]!);
+  assert(!npCell(dom, wrongAt).classList.contains("is-wrong"), "書き換えると印が消える");
+  await npPress(dom, "check");
+  assert(dom.root.querySelector(".solved-panel") !== null, "完成パネルが出る");
+  const res = readResults(kv, NANPURE_RESULTS_KEY)[DATE];
+  assert(res?.solved === true && res.checks === 2 && res.cells === NP.solution, "ナンプレの結果は solved / checks=2 で残る");
+  assert(readResults(kv)[DATE]?.cells === "x", "クロスワードの同じ日付の記録は変わらない");
+  assert(kv.get(`xword:nanpure:progress:v1:${DATE}`) === null, "完答したら途中保存は消える");
+  console.log("[nanpure: check] OK");
+}
+
+// ---- ⑯ ヒント: 間違いがあれば印だけ（1 回）、無ければ 1 → 2 → 3 段。3 段目で正しい数字が入る ----
+{
+  const world = makeWorld();
+  const kv = memoryKV();
+  const dom = await bootNanpure({ api: world.api, storage: kv, now: () => NOW });
+  const status = () => dom.root.querySelector('[data-role="status"]')!.textContent ?? "";
+  const hintBox = () => dom.root.querySelector<HTMLElement>('[data-role="hint"]')!;
+  const wrongAt = EMPTIES[3]!;
+  await npPut(dom, wrongAt, (NSOL[wrongAt]! % 9) + 1);
+  await npPress(dom, "hint");
+  assert(world.calls.npHint === 1 && npCell(dom, wrongAt).classList.contains("is-wrong") && status().includes("間違っている数字が 1 個"),
+    "間違いがあれば印を付けて知らせる（ヒント 1 回）");
+  assert(hintBox().hidden, "間違いがある間は技法を出さない");
+  await npPress(dom, "erase");
+  await npPress(dom, "hint");
+  assert(!hintBox().hidden && hintBox().textContent!.includes("ヒント 1/3") && hintBox().textContent!.includes("が使えます"), "1 段目は技法の名前と場所");
+  await npPress(dom, "hint");
+  assert(hintBox().textContent!.includes("ヒント 2/3") && dom.root.querySelectorAll(".np-cell.is-hint").length > 0, "2 段目は関係するマスを光らせる");
+  const filledBefore = EMPTIES.filter((i) => npDigitText(dom, i) !== "").length;
+  await npPress(dom, "hint");
+  const revealed = [...dom.root.querySelectorAll<HTMLElement>(".np-cell.is-revealed")];
+  assert(revealed.length === 1 && npDigitText(dom, Number(revealed[0]!.dataset.cell)) === String(NSOL[Number(revealed[0]!.dataset.cell)]), "3 段目で決まるマスに正しい数字が入る");
+  assert(EMPTIES.filter((i) => npDigitText(dom, i) !== "").length === filledBefore + 1 && hintBox().hidden, "入るのは 1 マスだけで、ヒントの欄は閉じる");
+  assert(world.calls.npHint === 4, "押した回数だけサーバーで確かめる");
+  const saved = JSON.parse(kv.get(`xword:nanpure:progress:v1:${DATE}`)!) as { reveals: number };
+  assert(saved.reveals === 4, `ヒントの回数を数える（${saved.reveals}）`);
+  // ヒントの途中で数字を書き換えると、ヒントは捨てる（前提の盤面が変わった）
+  await npPress(dom, "hint");
+  await npPut(dom, EMPTIES.find((i) => npDigitText(dom, i) === "")!, 1);
+  assert(hintBox().hidden, "盤面の数字を書き換えるとヒントは閉じる");
+  console.log("[nanpure: hint] OK");
+}
+
+// ---- ⑰ 2 つのゲームの記録は互いを上書きしない。ナンプレの同期に失敗しても端末の記録と連携は残る ----
+{
+  const kv = memoryKV();
+  writeLink(kv, LINK);
+  const crossword = { cells: gen.solution, correctCells: 1, totalCells: 1, solved: true, checks: 1, reveals: 0, durationSec: 10, solvedAt: "2027-05-01T01:00:00Z", syncedTo: ["b1"] };
+  writeResult(kv, DATE, crossword);
+  writeResult(kv, DATE, { ...crossword, cells: NP.solution, durationSec: 99, syncedTo: [] }, NANPURE_RESULTS_KEY);
+  const failing = makeWorld({ npSyncFail: true });
+  await bootNanpure({ api: failing.api, storage: kv, now: () => NOW });
+  assert(failing.calls.npSync.length === 1 && readLink(kv)?.code === LINK.code, "ナンプレの同期が失敗しても連携は外さない");
+  assert(readResults(kv, NANPURE_RESULTS_KEY)[DATE]?.syncedTo.length === 0, "失敗した分は未同期のまま残る");
+  const ok = makeWorld();
+  await bootNanpure({ api: ok.api, storage: kv, now: () => NOW });
+  assert(ok.calls.npSync.length === 1 && ok.calls.npSync[0]!.length === 1 && ok.calls.sync.length === 0, "次に開いたときナンプレの分だけ送り直す");
+  assert(readResults(kv, NANPURE_RESULTS_KEY)[DATE]?.syncedTo.includes("b1") === true, "送れたら同期済みになる");
+  assert(JSON.stringify(readResults(kv)[DATE]) === JSON.stringify(crossword), "クロスワードの同じ日付の記録は変わらない");
+  console.log("[nanpure: sync] OK");
+}
+
+// ---- ⑱ 入口: 今日の 2 問のカード ----
+{
+  const kv = memoryKV();
+  writeResult(kv, DATE, { cells: gen.solution, correctCells: 1, totalCells: 1, solved: true, checks: 1, reveals: 0, durationSec: 252, solvedAt: null, syncedTo: [] });
+  const cellsWithEntry = Array.from(NP.givens);
+  cellsWithEntry[EMPTIES[0]!] = String(NSOL[EMPTIES[0]!]);
+  kv.set(`xword:nanpure:progress:v1:${DATE}`, JSON.stringify({ cells: cellsWithEntry.join(""), notes: new Array(81).fill(0), elapsedSec: 30, checks: 0, reveals: 0, revealed: [] }));
+  const { boot } = await import("../src/app/hub");
+  const dom = setupDom("http://localhost/xword/");
+  await boot(dom.root, { api: makeWorld().api, storage: kv, now: () => NOW });
+  await tick();
+  const card = (g: string) => dom.root.querySelector<HTMLElement>(`.hub-card[data-game="${g}"]`)!;
+  assert(card("crossword").textContent!.includes("完答") && card("crossword").textContent!.includes("4:12"), "クロスワードのカード: 完答とタイム");
+  assert(card("nanpure").textContent!.includes("途中") && card("nanpure").textContent!.includes("上級"), "ナンプレのカード: 途中と段階");
+  const blank = memoryKV();
+  blank.set(`xword:nanpure:progress:v1:${DATE}`, JSON.stringify({ cells: NP.givens, notes: new Array(81).fill(0), elapsedSec: 10, checks: 0, reveals: 0, revealed: [] }));
+  const dom2 = setupDom("http://localhost/xword/");
+  await boot(dom2.root, { api: makeWorld().api, storage: blank, now: () => NOW });
+  await tick();
+  assert(dom2.root.querySelector('.hub-card[data-game="nanpure"]')!.textContent!.includes("未挑戦"), "手がかりだけの途中保存は「未挑戦」");
+  console.log("[hub] OK");
+}
+void boardString;
 
 console.log("✅ domtest passed");
 process.exit(0);

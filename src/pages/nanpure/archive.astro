@@ -1,0 +1,12 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="ナンプレの過去の問題 — xword" page="archive" game="nanpure">
+  <script>
+    import { archiveBoot } from "../../app/archive";
+    import { NANPURE } from "../../app/games";
+    import { start } from "../../app/real";
+    start(archiveBoot(NANPURE));
+  </script>
+</Layout>

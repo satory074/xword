@@ -641,7 +641,7 @@ console.log("[sql] ⑳ nanpure sync / delete OK");
   const rng = createRng(81);
   for (let k = 0; k < 300; k++) {
     const givens = Array.from(NSOL, (d) => (rng.next() < 0.4 ? d : "0")).join("");
-    let cells = Array.from(givens, (g, i) => (g !== "0" ? g : String(rng.int(0, 9)))).join("");
+    let cells = Array.from(givens, (g) => (g !== "0" ? g : String(rng.int(0, 9)))).join("");
     if (k % 10 === 0) cells = cells.replace(/[1-9]/, (d) => String((Number(d) % 9) + 1)); // 手がかりを書き換えた盤面も混ぜる
     const ts = scoreNanpure(NSOL, givens, cells);
     let sql: { mask: string; correct: number; total: number } | null = null;

@@ -1,7 +1,23 @@
 // Api インターフェース（src/lib/types.ts）の Supabase 実装。
 // snake_case ⇔ camelCase の変換とエラーの日本語化はここで完結させる。
 import { toApiError } from "../lib/errors";
-import type { Api, BookSync, CheckResult, DateList, OpenResult, PublicPuzzle, PuzzleResponse, Ranking, RankingRow, SolveRow, SyncItem } from "../lib/types";
+import type {
+  Api,
+  BookSync,
+  CheckResult,
+  DateList,
+  NanpureApi,
+  NanpureDateList,
+  NanpureHintCheck,
+  NanpureResponse,
+  OpenResult,
+  PublicPuzzle,
+  PuzzleResponse,
+  Ranking,
+  RankingRow,
+  SolveRow,
+  SyncItem,
+} from "../lib/types";
 import { getSupabase } from "./supabase";
 
 function fail(error: { message: string }): never {
@@ -29,6 +45,28 @@ function mapSolve(row: Row): SolveRow {
     reveals: Number(row.reveals),
     durationSec: Number(row.duration_sec),
     solvedAt: row.solved_at ?? null,
+  };
+}
+
+function mapCheck(r: Row): CheckResult {
+  return {
+    mask: r.mask,
+    correct: Number(r.correct),
+    total: Number(r.total),
+    solved: r.solved === true,
+    checks: r.checks === null || r.checks === undefined ? null : Number(r.checks),
+  };
+}
+
+function mapRanking(r: Row): Ranking {
+  const me = (r.me as Row | null) ?? null;
+  return {
+    date: r.date,
+    today: r.today,
+    total: Number(r.total),
+    rows: ((r.rows as Row[]) ?? []).map(mapRank),
+    // rank が null なら名前はあってもその日は載っていない
+    me: me ? { name: me.name ?? null, entry: me.rank === null || me.rank === undefined ? null : mapRank(me) } : null,
   };
 }
 
@@ -69,14 +107,7 @@ export function realApi(): Api {
         ...withCode(code),
       });
       if (error) fail(error);
-      const r = data as Row;
-      return {
-        mask: r.mask,
-        correct: Number(r.correct),
-        total: Number(r.total),
-        solved: r.solved === true,
-        checks: r.checks === null || r.checks === undefined ? null : Number(r.checks),
-      };
+      return mapCheck(data as Row);
     },
 
     async revealCell(date, cell, code): Promise<string> {
@@ -118,22 +149,68 @@ export function realApi(): Api {
     async getRanking(date: string | null, code: string | null): Promise<Ranking> {
       const { data, error } = await sb.rpc("get_ranking", { p_date: date, ...withCode(code) });
       if (error) fail(error);
-      const r = data as Row;
-      const me = (r.me as Row | null) ?? null;
-      return {
-        date: r.date,
-        today: r.today,
-        total: Number(r.total),
-        rows: ((r.rows as Row[]) ?? []).map(mapRank),
-        // rank が null なら名前はあってもその日は載っていない
-        me: me ? { name: me.name ?? null, entry: me.rank === null || me.rank === undefined ? null : mapRank(me) } : null,
-      };
+      return mapRanking(data as Row);
     },
 
     async setRankingName(code: string, name: string | null): Promise<string | null> {
       const { data, error } = await sb.rpc("set_ranking_name", { p_code: code, p_name: name });
       if (error) fail(error);
       return data === null || data === undefined ? null : String(data);
+    },
+
+    nanpure: nanpureApi(sb),
+  };
+}
+
+function nanpureApi(sb: ReturnType<typeof getSupabase>): NanpureApi {
+  return {
+    async get(date): Promise<NanpureResponse> {
+      const { data, error } = await sb.rpc("nanpure_get_puzzle", { p_date: date });
+      if (error) fail(error);
+      const r = data as Row;
+      const p = (r.puzzle as Row | null) ?? null;
+      return { date: r.date, puzzle: p ? { date: p.date, givens: p.givens, level: Number(p.level) } : null };
+    },
+
+    async listDates(): Promise<NanpureDateList> {
+      const { data, error } = await sb.rpc("nanpure_list_dates");
+      if (error) fail(error);
+      const r = data as Row;
+      const levels: Record<string, number> = {};
+      for (const [d, lv] of Object.entries((r.levels as Row) ?? {})) levels[d] = Number(lv);
+      return { dates: (r.dates as string[]) ?? [], levels, latest: r.latest ?? null, today: r.today };
+    },
+
+    async check(date, cells, durationSec, code): Promise<CheckResult> {
+      const { data, error } = await sb.rpc("nanpure_check", { p_date: date, p_cells: cells, p_duration_sec: durationSec, ...withCode(code) });
+      if (error) fail(error);
+      return mapCheck(data as Row);
+    },
+
+    async hint(date, cells, code): Promise<NanpureHintCheck> {
+      const { data, error } = await sb.rpc("nanpure_hint", { p_date: date, p_cells: cells, ...withCode(code) });
+      if (error) fail(error);
+      const r = data as Row;
+      return { mask: r.mask, wrong: Number(r.wrong), hints: r.hints === null || r.hints === undefined ? null : Number(r.hints) };
+    },
+
+    async sync(code, items): Promise<BookSync> {
+      const { data, error } = await sb.rpc("nanpure_sync", { p_code: code, p_items: items });
+      if (error) fail(error);
+      return mapBook(data as Row);
+    },
+
+    async open(date, code): Promise<OpenResult> {
+      const { data, error } = await sb.rpc("nanpure_open", { p_date: date, p_code: code });
+      if (error) fail(error);
+      const r = data as Row;
+      return { opened: r.opened === true, named: r.named === true };
+    },
+
+    async ranking(date, code): Promise<Ranking> {
+      const { data, error } = await sb.rpc("nanpure_ranking", { p_date: date, ...withCode(code) });
+      if (error) fail(error);
+      return mapRanking(data as Row);
     },
   };
 }
