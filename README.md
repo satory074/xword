@@ -1,10 +1,13 @@
 # xword
 
-毎日 1 問、7×7 のカタカナクロスワード。ログインは無い。記録（完答日数・連続日数）は端末に残り、マイページで「引き継ぎコード」を発行すると端末をまたいで残せる（メールアドレスは預からない。名前はランキングに参加する人だけが任意で付ける）。
+毎日 1 問ずつ、7×7 のカタカナクロスワードと 9×9 のナンプレ（紙の問題を入れて解くモードも）。ログインは無い。記録（完答日数・連続日数）は端末に残り、マイページで「引き継ぎコード」を発行すると端末をまたいで残せる（メールアドレスは預からない。名前はランキングに参加する人だけが任意で付ける）。
 
 - 本番: https://satory074.github.io/xword/
 - スタック: Astro 5 + Tailwind v4 + TypeScript（GitHub Pages 静的ホスティング）＋ Supabase（Postgres のみ。Auth は使わない）
-- 問題は `../xword-private/`（**非公開リポ**）の語彙バンクからローカルで生成し、Supabase に登録する
+- 問題は `../xword-private/`（**非公開リポ**）でローカルに生成し、Supabase に登録する（クロスワードは語彙バンクから、ナンプレは乱数から）
+- URL: `/xword/` 入口（今日の 2 問）／`/xword/crossword/`（+`archive`・`ranking`）／`/xword/nanpure/`（+`archive`・`ranking`・`paper`）／`/xword/mypage/`（共通）。
+  2026-11 に入口を作ったとき、クロスワードを `/` から `/crossword/` へ移した。旧 `/xword/?d=…` は入口が（`src/lib/routes.ts` の `legacyTarget`）、
+  旧 `/archive/`・`/ranking/` は転送だけのページ（`src/layouts/Redirect.astro`。Astro の `redirects` はクエリを落とすので使わない）がクエリを保って転送する
 
 ## コマンド
 
@@ -22,6 +25,11 @@ npm run gen -- --date 2026-11-02 --days 30   # 問題生成 → ../xword-private
 npm run gen -- --date 2026-11-02 --days 30 --force --mix 24/48/28 --new 2 --review 2   # 作り直し（開始日以降の旧ファイルは履歴に数えない）。--mix/--new/--review で配分の実験
 npm run push -- --dry                     # 登録内容の確認
 npm run push                              # 未来日の問題を Supabase に登録（.env の SERVICE_ROLE_KEY）
+
+npm run gen:nanpure -- --date 2026-11-23 --days 30   # ナンプレ生成 → ../xword-private/nanpure/out/<date>.json + preview.html（段階は曜日で決まる）
+npm run gen:nanpure -- --sample 200                  # 段階ごとの候補の分布（src/lib/nanpure/level.ts の範囲を決め直すとき）
+npm run push -- --game nanpure --sql > out.sql       # ナンプレの登録 SQL（未来日だけ。必ずファイルへ）。--dry で一覧
+npm run nanpure:stats > stats.sql                    # 段階ごとの解答時間・完答率・ヒント率を出す集計 SQL（読み取りだけ）
 ```
 
 ## アーキテクチャ
@@ -43,19 +51,47 @@ npm run push                              # 未来日の問題を Supabase に�
 
 ```
 src/lib/    純 TS（DOM・supabase 依存なし）: kana（正規化）/ romaji（ローマ字→カナ）/ grid（盤面・採点）/ bank（語彙索引）/ rng / date（JST）
-            storage（端末保存・記録の優劣）/ stats（連続日数）/ share / errors / types（Api I/F = 境界）
-src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ ui（通知・確認ダイアログ・dialog/popover の代替）
-            puzzle（盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ sync（引き継ぎコードの発行・入力・同期）/ archive / mypage
-            / ranking（日ごとのランキング）
-src/pages/  index（今日 / ?d=YYYY-MM-DD）/ archive / ranking（?d=YYYY-MM-DD）/ mypage
+            storage（端末保存・記録の優劣。結果のキーはゲームごと）/ stats（連続日数）/ share / errors / routes（古い URL の転送先）/ types（Api I/F = 境界）
+            nanpure/{board,solve,logic,hint,score,level,storage}（ナンプレ。下の「ナンプレ」）
+src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ ui（通知・確認ダイアログ・dialog/popover の代替）/ routes（ゲームごとのリンク）
+            hub（入口）/ puzzle（クロスワードの盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ nanpure/{play,daily,paper}
+            / sync（引き継ぎコードの発行・入力・ゲームごとの同期）/ serverlink（コード付きの呼び出し）/ rankpanel（完成パネルの順位）
+            / games（過去の問題・ランキングのゲームごとの違い）/ archive / ranking / mypage
+src/pages/  index（入口）/ crossword/{index,archive,ranking} / nanpure/{index,archive,ranking,paper} / mypage / archive・ranking（旧 URL の転送）
 scripts/    gen.ts（生成 CLI）/ gen/{fill,lint,level,history,generate,preview,bankio}.ts / push.ts / stress.ts / bankstats.ts / wiki.ts
-            smoketest.ts / domtest.ts / sqltest.ts（005・006 の「誰が何をできるか」とランキングの条件を PGlite で検査）
+            gen-nanpure.ts / nanpure/{generate,io,preview}.ts / nanpure-stats.ts
+            smoketest.ts / domtest.ts / sqltest.ts（「誰が何をできるか」・ランキングの条件・anon が呼べる関数の許可リストを PGlite で検査）
 data/templates/7x7.json   黒マステンプレート（7 種とその転置・反転のうち、実語彙で埋まることを確認した変種のみ）
 supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガー）/ 002_rpc.sql（RPC・権限）/ 003_reveal_cell.sql（1 文字ヒント）/ 004_drop_reveal_slot.sql
-                          / 005_transfer_code.sql（ログイン廃止・引き継ぎコード）/ 006_ranking.sql（ランキング。誰が何をできるかの最新の表は冒頭）
-../xword-private/         words/*.json（語彙バンク）・out/（生成結果、解答入り。難語の間隔反復の履歴でもある）
-                          ・ng_words.txt（ランキング名の NG 語）← 公開しない
+                          / 005_transfer_code.sql（ログイン廃止・引き継ぎコード）/ 006_ranking.sql（ランキング。クロスワードの誰が何をできるかの最新の表は冒頭）
+                          / 007_nanpure.sql（ナンプレ。ナンプレの誰が何をできるかは冒頭）
+../xword-private/         words/*.json（語彙バンク）・out/（クロスワードの生成結果、解答入り。難語の間隔反復の履歴でもある）
+                          ・nanpure/out/（ナンプレの生成結果、解答入り）・ng_words.txt（ランキング名の NG 語）← 公開しない
 ```
+
+## ナンプレ
+
+9×9、1 日 1 問・全員共通。名前は「ナンプレ」（「数独」はニコリの登録商標なので、タイトル・説明・共有文・パスのどこにも使わない）。
+
+**解答はサーバーにだけ置く**（クロスワードと同じ形。`007_nanpure.sql`。冒頭に「誰が何をできるか」）。ただし答えが 1 つの問題なので、手がかりがあればどんな解答ソフトでも答えが出る。サーバーに置くのは「ページから読めなくする」ためだけで、ランキングはクロスワードと同じく「ゆるい自己申告」。ルール違反（同じ行・列・ブロックに同じ数字）は手がかりと入力だけで分かるので、端末が即時に表示する（答えとは比べない）。
+
+- 表と RPC はクロスワードと別（`nanpure_*`）。記録帳 `record_books`（コード・名前・掲載停止）だけ共有するので、引き継ぎコード 1 つで両方の記録が移り、名前と掲載停止は両方のランキングに効く。記録帳の作成はクロスワードの `create_book`、端末はその直後に `nanpure_sync` でナンプレの記録を預ける
+- 公開済み（JST 今日以前）の問題は手がかり・段階・解答・日付のどれも変えられず、消せない（トリガー）。変えられないので版（version）は持たない
+- 答え合わせ（`nanpure_check`）は押したときだけ（全部埋めても自動では判定しない。クロスワードと同じ）。誤りマスに印が付く
+- **ヒントは「次に使える技法を指す」3 段**（`src/lib/nanpure/hint.ts`）。押すたびに `nanpure_hint` が盤面の誤りを確かめ、誤りがあれば印を付けるだけ（1 回と数える）。無ければ端末が「次に数字が決まる 1 マス」までの手順を計算し、1 段目 技法の名前と場所 → 2 段目 理由のマス（シングルは置かれている数字と入らない空きマス。答えのマスはまだ言わない）→ 3 段目 決まるマスに数字を入れる。候補は利用者のメモではなく置かれた数字から計算する（メモで正解の候補を消していても的外れにならない）。押した回数がヒント数
+- ランキングはクロスワードと同じ条件・並び・最短 30 秒。連続日数・記録はゲームごと（端末キー `xword:nanpure:results:v1`）。ヒントを使っても連続日数は途切れない
+- 入力は「マスを選んでから数字」。数字パッドを常に出し、スマホで OS のキーボードは出さない（マスは input ではなく `role="grid"` の gridcell、roving tabindex）。メモ（3×3 の定位置）と、数字を入れたら同じ行・列・ブロックのメモから消す、元に戻す／やり直す、同じ数字と行・列・ブロックの強調、残り個数。候補の自動記入は入れない（易しい日をただの作業にし、ランキングの公平さも崩す）
+- **紙の問題**（`/nanpure/paper`）: 新聞や本の問題を入れて、同じ補助機能で解く。答え合わせ・ヒントは無く、「完成を確かめる」は全部埋まってルール違反が無いかだけを見る。端末に 1 問だけ保存し、サーバーは呼ばない（他社の問題を再配布しないよう、共有もしない）
+- リーグ・レーティング（成績で難易度を変える）は入れなかった（2026-11-18）。毎日の問題を人ごとに変える前例が無い（Chess.com・Lichess・NYT は全員共通の毎日＋別の練習モード）、Glicko-2 は 1 期 10〜15 局・Elo で問題の難しさを推定するには 1 問 100 人以上が目安、ログインが無いので新しいコードでレーティングを初期化できる、わざと負けて易しいリーグへ下がれる、クロスワードの復習の予定が全員共通の問題を前提にしている。利用者が増えたら「ナンプレのレート戦（何問でも解ける練習。本人が易しめ・ふつう・難しめを選ぶ）」を別に考える
+
+### ナンプレの難易度（`src/lib/nanpure/level.ts` が唯一の調整点）
+
+段階は曜日で決める: 月火 **初級**（シングルだけ）、水木 **中級**（＋ポインティング・クレーミング）、金土 **上級**（＋ネイキッド/ヒドゥンのペア・トリプル）、日 **難問**（＋X-Wing・XY-Wing・スカイスクレイパー・2-String Kite を 1〜2 回）。連鎖・仮定（背理法）・当てずっぽうはどの段階でも使わない。
+
+- 段階は「解くのに要る一番難しい技法」で決める（`logic.ts` が易しい技法から 1 手ずつ試す。生成とヒントで同じものを使う）。手がかりの数では決めない
+- 生成のふるい（`scripts/nanpure/generate.ts`）: ①答えが 1 つで理屈だけで解ける ②その段階の技法が要る（1 つ下の段階までの技法では解けない）③序盤 25 手の「シングルで決まるマスの数」の平均が段階の下限以上、初級・中級は最初からシングルが 3 か所以上 ④消すだけの手の数と、その段階の技法の回数に上限 ⑤手がかりは点対称（180°）
+- 根拠: 実際の解答時間との相関は、手がかりの数 r≈0.25、総当たりの手間 0.16–0.25 に対し、最難技法 0.70–0.86、各局面で打てる手の数 0.67–0.69、組み合わせ 0.84–0.95（Pelánek 2014, arXiv 1403.7373）。避けるもの: 手がかりの数で決める・当てずっぽうが要る・最難技法だけで決める・長いだけ・上の段階に易しい問題が混ざる（ランダムに作ると半分近くはシングルだけで解ける）。曜日で傾斜を付けるのは GM Puzzles・NYT の定番で、易しいほど長く遊ばれる（TU Delft の実験）ので一番上も週 1 回の軽い難問に抑えた
+- 範囲は 2026-11-18 に段階ごと 200 個の候補の分布を見て決めた（値と分布は `level.ts` のコメント）。公開後は `npm run nanpure:stats` の集計で段階ごとの解答時間を見て直す（出した日の段階表示は変えない）。1 問あたりの解答数が少ないので、問題ごとではなく段階ごとに見る
 
 ### 入力（PC のキーボード・スマホの OS キーボード・50 音パネル）
 
@@ -113,7 +149,7 @@ supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガ�
 1. https://supabase.com で新規プロジェクト作成（リージョン ap-northeast-1）
 2. **ログインを全部止める**（Supabase Auth は使わない。止めないとメールでの新規登録が既定で開いていて、誰でも任意のメールアドレスで利用者を作れる）
    - Authentication > Sign In / Providers: 「Allow new users to sign up」を OFF、Email プロバイダも OFF（Google・匿名も OFF のまま）
-3. SQL Editor で **順番に** 実行: `supabase/migrations/001_schema.sql` → `002` → `003` → `004` → `005` → `006`
+3. SQL Editor で **順番に** 実行: `supabase/migrations/001_schema.sql` → `002` → `003` → `004` → `005` → `006` → `007`
 4. **006 の直後に** NG 語を入れる（入れるまでは名前の NG 検査が空）: `npm run push -- --ng --sql > ../xword-private/ng_words.sql` → SQL Editor に貼って実行（一覧が会話の記録に残らないよう MCP では流さない）。最後の `select` で件数を確認
 
 ### 2. ローカル
@@ -141,7 +177,7 @@ H=(-H "apikey: $K" -H "Authorization: Bearer $K" -H "Content-Type: application/j
 curl -s "$U/auth/v1/settings" -H "apikey: $K"                                                  # → "disable_signup":true、external は全部 false
 # ↓ 新規登録を止めた「後」にだけ叩く（止める前だと本当に利用者が作られる。settings で disable_signup:true を確かめてから）
 curl -s "$U/auth/v1/signup" -X POST "${H[@]}" -d '{"email":"probe@example.com","password":"x-probe-123456"}'   # → signup_disabled
-curl -s "$U/rest/v1/puzzles?select=*" "${H[@]}"                                                 # → [] （select ポリシーなし）
+curl -s "$U/rest/v1/puzzles?select=*" "${H[@]}"                                                 # → 42501（007 で表の権限も剥がした。それまでは [] ＝ RLS で 0 行）
 curl -s "$U/rest/v1/record_books?select=*" "${H[@]}"                                            # → 42501 permission denied
 curl -s "$U/rest/v1/solves?select=*" "${H[@]}"                                                  # → 42501 permission denied
 curl -s "$U/rest/v1/rpc/book_for" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'          # → 権限なし（内部関数）
@@ -159,12 +195,19 @@ curl -s "$U/rest/v1/rpc/open_puzzle" -X POST "${H[@]}" -d "{\"p_date\":\"$(TZ=As
 curl -s "$U/rest/v1/rpc/set_ranking_name" -X POST "${H[@]}" -d '{"p_code":"0000000000000000","p_name":"テスト"}'   # → BAD_CODE
 curl -s "$U/rest/v1/rpc/get_ranking" -X POST "${H[@]}" -d '{}'                                   # → date/today/total/rows/me:null だけ（id・ハッシュなし）
 curl -s "$U/rest/v1/rpc/get_ranking" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"}'              # → PUZZLE_NOT_AVAILABLE
+# ナンプレ（007）
+for t in nanpure_puzzles nanpure_solves nanpure_opens nanpure_ranking_entries; do curl -s "$U/rest/v1/$t?select=*" "${H[@]}"; echo; done   # → 全部 42501
+curl -s "$U/rest/v1/rpc/nanpure_get_puzzle" -X POST "${H[@]}" -d '{}'                            # → date と puzzle{date,givens,level} だけ（solution が無い）
+curl -s "$U/rest/v1/rpc/nanpure_get_puzzle" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"}'       # → PUZZLE_NOT_AVAILABLE
+curl -s "$U/rest/v1/rpc/nanpure_score" -X POST "${H[@]}" -d '{"p_solution":"x","p_givens":"x","p_cells":"x"}'   # → 権限なし（内部関数）
+curl -s "$U/rest/v1/rpc/nanpure_sync" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'      # → BAD_CODE
 ```
 
 ## 運用
 
 - **月 1 回**: `npm run gen -- --date <最終日の翌日> --days 30` → `preview.html` を目視（変なカギ・二重解の警告）→ `npm run push`
-- 問題の在庫が 7 日を切ると「過去の問題」ページ下部に注意書きが出る
+- **ナンプレも月 1 回**: `npm run gen:nanpure -- --date <最終日の翌日> --days 30` → `../xword-private/nanpure/out/preview.html` を目視 → `npm run push -- --game nanpure --sql > ../xword-private/nanpure/push.sql`（必ずファイルへ）→ SQL Editor か MCP で流す。公開済みの日は DB が変更を拒否する（作り直せるのは明日以降だけ）
+- 問題の在庫が 7 日を切ると「過去の問題」ページ下部に注意書きが出る（ゲームごと。`xword:admin=1` の端末だけ）
 - 公開済み（JST 今日以前）の問題は解答を変更できない（DB トリガー）。カギの文言だけなら `gen --force` → `push --force` で差し替え可
 - `../xword-private/` を失うと語彙とクールダウン履歴を失う。private リポに必ず push する
 - 語彙を増やすときは `words/*.json` に追記 → `npm run bankstats` で lint と偏りを確認
@@ -179,5 +222,7 @@ curl -s "$U/rest/v1/rpc/get_ranking" -X POST "${H[@]}" -d '{"p_date":"2099-01-01
   delete from ranking_entries where book_id = '<id>' and puzzle_date = '<日付>';   -- 1 日分だけ外す
   -- NG 語を足したら、既にある名前を洗い出す
   select id, display_name from record_books where ng_hit(display_name);
+  -- ナンプレは表の名前だけ違う（名前を消す・掲載停止は record_books なので両方のゲームに効く）
+  delete from nanpure_ranking_entries where book_id = '<id>' and puzzle_date = '<日付>';
   ```
 - ランキングを戻すとき: フロントを revert して push → SQL Editor で `005_transfer_code.sql` の `check_grid` の定義（`create or replace function check_grid` から `$$;` まで）だけを流す（ランキングへの書き込みが止まる。表は残してよい）

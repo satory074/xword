@@ -2,23 +2,28 @@
 
 Guidance for Claude Code (claude.ai/code) when working in this repository.
 
-# `xword` — 毎日 1 問のカタカナクロスワード
+# `xword` — 毎日 1 問のカタカナクロスワードとナンプレ
 
 Astro 5, Tailwind v4, TypeScript, GitHub Pages 静的サイト ＋ Supabase（Postgres のみ。**Auth は使わない**）。
 
 ```bash
 npm run dev / build / typecheck
-npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるか・ランキングに載る条件を検査）
+npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数・ナンプレの生成と段階）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるか・ランキングに載る条件・anon が呼べる関数の許可リストを検査）
 npm run gen -- --date YYYY-MM-DD --days N [--force] [--mix 24/48/28] [--new 2] [--review 2]   # 問題生成 → ../xword-private/out/
 npm run push        # Supabase へ登録（.env の SUPABASE_SERVICE_ROLE_KEY）。--sql は接続せず SQL を書き出す
 npm run push -- --ng --sql > ../xword-private/ng_words.sql   # ランキング名の NG 語を入れ替える SQL（SQL Editor で流す。MCP には流さない）
 npm run stress / bankstats                  # stress は新出/復習の実績と 3〜7 日復習の命中率、bankstats はカギの網羅率・難語在庫・頻出語も出す
 npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数を ../xword-private/wiki/ にキャッシュ（カギ執筆の裏取り）
+npm run gen:nanpure -- --date YYYY-MM-DD --days N [--force]   # ナンプレ生成 → ../xword-private/nanpure/out/（--sample 200 で段階ごとの分布）
+npm run push -- --game nanpure --sql > file.sql   # ナンプレの登録 SQL（未来日だけ。--sql / --dry のみ）
+npm run nanpure:stats > file.sql                  # 段階ごとの解答時間・完答率・ヒント率の集計 SQL
 ```
 
 **アーキテクチャ**: **解答はサーバー側にしかない**。`puzzles` に select ポリシーを作らず、`get_puzzle` RPC が JST 今日以前の spec だけ返す。答え合わせは `check_grid` RPC で採点、ヒントは `reveal_cell`（カーソルのマス 1 文字だけ。語を丸ごと見せると想起が消える）。記録はまず localStorage。**ログインは無く、端末の引き継ぎは「引き継ぎコード」**（`005_transfer_code.sql`。冒頭に「誰が何をできるか」の表）: マイページで `create_book` が記録帳を作ってコードを返し、別端末は `sync_results(code, items)` で合流。連携中は `check_grid`/`reveal_cell` にコードを付けて記録する。**ランキング**は `006_ranking.sql`（冒頭に最新の「誰が何をできるか」）: 名前を付けた記録帳の「今日開いて（`open_puzzle`）、その日のうちにコード付きで初めて完答」した記録を、`check_grid` が `ranking_entries` に写す（タイムはサーバー計測）。`src/lib/`（純 TS、相対 import、DOM/supabase 禁止）→ `src/app/`（DOM 層。`real.ts` が実依存を注入、domtest はフェイク注入）→ `src/pages/` 殻。詳細は README。
+**ナンプレ**は `007_nanpure.sql`（冒頭にナンプレの「誰が何をできるか」）: 表・RPC はクロスワードと別（`nanpure_*`）で、`record_books` だけ共有。解答はサーバーだけ（ただし手がかりから誰でも解けるので、守れるのはページから読めないことだけ）。ヒントは押すたびに `nanpure_hint` で盤面の誤りを確かめ、端末の `src/lib/nanpure/hint.ts` が 3 段（技法と場所 → 理由のマス → 決まる数字）を出す。紙の問題（`/nanpure/paper`）はサーバーを呼ばない。
+**URL**: `/xword/` は入口（`hub.ts`）、クロスワードは `/xword/crossword/`、ナンプレは `/xword/nanpure/`。旧 `/xword/?d=` は `legacyTarget`（`src/lib/routes.ts`）、旧 `/archive/`・`/ranking/` は `Redirect.astro` がクエリを保って転送。リンクは `src/app/routes.ts` で組む（末尾スラッシュなし＋`?d=`。GitHub Pages がスラッシュを足すときクエリは残る）。
 
-**語彙バンク・生成結果・ランキング名の NG 語（`ng_words.txt`）は `../xword-private/`（非公開リポ）**。公開リポに置くとカギ→答えが grep できる。`out/*.json` は解答入りで、削除しない（語のクールダウン履歴）。
+**語彙バンク・生成結果・ランキング名の NG 語（`ng_words.txt`）は `../xword-private/`（非公開リポ）**。公開リポに置くとカギ→答えが grep できる。`out/*.json` は解答入りで、削除しない（語のクールダウン履歴）。ナンプレの生成結果は `../xword-private/nanpure/out/`（`out/` に混ぜると history・preview・push・bankstats がクロスワードとして読んで壊れる）。
 
 **Gotcha**:
 - カナの変換表（小書き→大書き、長音の揺れ）は `src/lib/kana.ts` と `002_rpc.sql` の `translate()` の**二重管理**。smoketest 2 が文字単位で突き合わせる。変更は両方同時に
@@ -42,8 +47,8 @@ npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数
 - **ヒントは 1 マス 1 文字**（`reveal_cell`）。`solves.reveals` は 003 以降「文字数」（002 までの行は語数）。旧 `reveal_slot` はキャッシュされた旧クライアント用に残し、`004_drop_reveal_slot.sql` で削除する
 - Supabase 無料枠は 1 週間無アクセスで停止 → `.github/workflows/keepalive.yml` が毎日 RPC を叩く
 - **引き継ぎコードは鍵**（16 文字 Crockford base32 = 80 bit）。DB には `sha256` だけを置き、平文を保存する列を作らない。生成も正規化（O→0、I/L→1、区切り除去）も**サーバーだけ**で行い、TS 側に鏡像を作らない（`sync_results` が正規化済みのコードを返し、端末はそれを `xword:link:v1` に保存）。共有テキストやログにコードを混ぜない
-- `BAD_CODE`（別端末で作り直し・削除）を受けたら連携だけ外す。**端末の記録は消さない**。答え合わせ・ヒントはコードなしで 1 回やり直す（`puzzle.ts` の `withLink`）
-- 005/006 で表・RPC を足したら `scripts/sqltest.ts` の不変条件も直す。Supabase は public の表・関数に anon/authenticated の全権限を既定で付けるので、内部関数は `revoke execute`、表は `revoke all` を必ず書く（sqltest のスタブも同じ既定権限にしてある）
+- `BAD_CODE`（別端末で作り直し・削除）を受けたら連携だけ外す。**端末の記録は消さない**。答え合わせ・ヒントはコードなしで 1 回やり直す（`serverlink.ts` の `withLink`。クロスワードとナンプレで共通）
+- 表・RPC を足したら `scripts/sqltest.ts` の不変条件も直す。Supabase は public の表・関数に anon/authenticated の全権限を既定で付けるので、内部関数は `revoke execute`、表は `revoke all` を必ず書く（sqltest のスタブも同じ既定権限にしてある）。**sqltest ⑭ は anon / authenticated が実行できる関数を公開 RPC の許可リスト（`PUBLIC_RPC`）と完全一致で比べ、public の表に権限が 1 つでもあれば落ちる**。公開 RPC を足したら許可リストにも足す。`puzzles` だけ表の権限が残っていたのを 007 で剥がした（RLS で既に全拒否だった）
 - Supabase Auth の新規登録はダッシュボードで止める（既定ではメール登録が開いている）。`/auth/v1/settings` の `disable_signup:true` で確認
 - **ランキング**（006）:
   - `ranking_entries` は完答した瞬間の写しで**書いたら変えない**（トリガー。直すなら delete）。名前の変更・削除・掲載停止（`record_books.display_name` / `ranking_banned`）は全部の日に効く
@@ -52,3 +57,11 @@ npm run wiki -- --file animals              # ja.wikipedia の要約・閲覧数
   - NG 語の本物の一覧は非公開リポだけ。sqltest はテスト用の語を自分で入れる（CI に private は無い）
   - 防げない: コードなしで先に解いてから打ち込む・ヒント数を `sync_results` で下げる。「ゆるい自己申告」として README の運用 SQL で外す
 - RPC のエラーは `api.ts` が `ApiError`（日本語 message ＋ 元の key）にして投げる。分岐は `errorKey(e)` で key を見る（message は日本語化済みなので文字列一致では判定できない）
+- **ナンプレ**:
+  - 盤面は 81 文字の行優先（`0` が空欄）。採点の mask は `g` 手がかり / `1` / `0` / `_`。`scoreNanpure`（`src/lib/nanpure/score.ts`）と SQL `nanpure_score` は鏡像（sqltest ㉑ がランダムな盤面で突き合わせる）。ランキングの並びは `nanpure_ranking` で 4 か所目の写し
+  - **難易度の調整点は `src/lib/nanpure/level.ts` だけ**（曜日 → 段階、`PROFILE`）。段階の判定もヒントも `logic.ts` の同じ技法表を使う（技法を足すなら段階・ヒントの文言 `hint.ts`・遊び方 `LEVEL_TECHS` を一緒に）。`ALGO_VERSION`（`scripts/nanpure/generate.ts`）を上げると同じ日付でも別の問題になる
+  - 公開済みの問題は手がかり・段階・解答・日付を変えられない（`nanpure_puzzles_guard`）。`push --game nanpure` は今日以前を `--force` でも拒否する
+  - 端末の結果はゲームごとのキー（`RESULTS_KEY` / `NANPURE_RESULTS_KEY`）。`readResults`・`applyServerRows` などはキーを省くとクロスワード。ナンプレで省くと同じ日付のクロスワードの記録を上書きする（domtest ⑰）
+  - 同期はゲームごと（`sync.ts`。ページが出すゲームだけ。入口とマイページは両方）。ナンプレの同期が BAD_CODE 以外で失敗しても連携は保ち、未同期のまま次に送り直す
+  - 盤面部品 `src/app/nanpure/play.ts` は毎日と紙で共通。`render()` を呼び直しても root のイベントは 1 回だけ付ける（`bound`）。ヒントの 2 段目のシングルは答えのマスを言わず理由（置かれた数字と入らない空きマス）を光らせる。光らせるマス・枠・カーソルは色だけでなく線でも示す（地の色だけでは 3:1 に届かない）
+  - CSS: `.play-main` にはクロスワードの 2 カラム指定が効くので、ナンプレは `.play-main.np-main` で打ち消している
