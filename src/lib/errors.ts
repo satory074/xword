@@ -1,5 +1,5 @@
 // RPC が RAISE EXCEPTION で投げるエラーキー → 日本語メッセージ。
-// キーは supabase/migrations/002_rpc.sql・003_reveal_cell.sql・005_transfer_code.sql・006_ranking.sql と同期を保つこと。
+// キーは supabase/migrations/002_rpc.sql・003_reveal_cell.sql・005_transfer_code.sql・006_ranking.sql・007_nanpure.sql と同期を保つこと。
 const MESSAGES: Record<string, string> = {
   PUZZLE_NOT_AVAILABLE: "その日の問題はまだ公開されていません",
   PUZZLE_NOT_FOUND: "問題が見つかりません",
