@@ -7,6 +7,9 @@
 //   npm run push -- --ng --sql > ../xword-private/ng_words.sql
 //                                     # ランキング名の NG 語（../xword-private/ng_words.txt）を入れ替える SQL。
 //                                     # 一覧が会話の記録に残らないよう、MCP ではなく SQL Editor で流す
+//   npm run push -- --game nanpure --sql > out.sql
+//                                     # ナンプレ（../xword-private/nanpure/out/*.json）の upsert SQL。未来日だけ（公開済みは
+//                                     # DB が変更を拒否するので --force も受けない）。ナンプレは --sql と --dry だけ
 // .env の SUPABASE_SERVICE_ROLE_KEY を使う（RLS をバイパスする鍵。公開しない）
 import { createClient } from "@supabase/supabase-js";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -15,6 +18,9 @@ import { parseArgs } from "node:util";
 import { jstDateKey } from "../src/lib/date";
 import { DEFAULT_OUT_DIR, NG_WORDS_FILE } from "./gen/bankio";
 import type { GeneratedPuzzle } from "./gen/generate";
+import { LEVEL_NAME } from "../src/lib/nanpure/level";
+import { validateNanpure } from "./nanpure/generate";
+import { DEFAULT_NANPURE_OUT, nanpureUpsertSql, readNanpureDir } from "./nanpure/io";
 
 const { values } = parseArgs({
   options: {
@@ -24,8 +30,29 @@ const { values } = parseArgs({
     force: { type: "boolean", default: false },
     sql: { type: "boolean", default: false },
     ng: { type: "boolean", default: false },
+    game: { type: "string", default: "crossword" },
   },
 });
+
+if (values.game === "nanpure") {
+  const out = values.out === DEFAULT_OUT_DIR ? DEFAULT_NANPURE_OUT : values.out;
+  if (values.force) throw new Error("ナンプレの公開済みの問題は変えられません（--force は使えません）");
+  if (!values.sql && !values.dry) throw new Error("ナンプレは --sql（SQL を書き出して MCP / SQL Editor で流す）か --dry で使ってください");
+  const today = jstDateKey(Date.now());
+  const lines: string[] = [];
+  for (const p of readNanpureDir(out)) {
+    if (values.date && p.date !== values.date) continue;
+    if (p.date <= today) continue; // 公開済み
+    const errs = validateNanpure(p);
+    if (errs.length) throw new Error(`${p.date}: ${errs.join(" / ")}（gen:nanpure で作り直す）`);
+    if (values.dry) console.log(`${p.date}: ${LEVEL_NAME[p.level]} 手がかり ${p.grade.givens}`);
+    else lines.push(nanpureUpsertSql(p));
+  }
+  // tsx 経由でパイプに流すと 64 KiB で切れるので、必ずファイルにリダイレクトする（> out.sql）
+  if (values.sql) await new Promise<void>((done) => process.stdout.write(lines.join("\n") + "\n", () => done()));
+  process.exit(0);
+}
+if (values.game !== "crossword") throw new Error(`--game は crossword か nanpure: ${values.game}`);
 
 if (values.ng) {
   // NG 語は表記をそろえる処理（fold_name）を SQL だけに置くので、TS 側では素のまま渡す。削除と追加は 1 つの取引で（空になる瞬間を作らない）

@@ -5,6 +5,8 @@
 //   4) 埋めが正しく決定的  5) 採点が正しい  6) 記録の優劣順序  7) 連続日数
 //   8) 生成結果に答えが漏れず、難しいカギ・新出語が公平な位置にあり、難語の間隔反復（blackout / ウィンドウ）が守られる
 //   9) 入口に来た古い URL（/xword/?d=…）は、クエリを保ったままクロスワードへ転送する
+//  10) ナンプレ: 生成した問題は答えが 1 つ・手がかりが解答と一致・点対称・曜日どおりの段階（その段階で解け、1 つ下では解けない）・
+//      同じ日付から同じ問題。技法の手は解答と矛盾しない。ヒントが決める数字は解答と一致する。ルール違反と採点
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { candidates, lintEntry, loadBank, type WordEntry } from "../src/lib/bank";
@@ -14,6 +16,13 @@ import { DASH_FROM, DASH_TO, GRID_KANA, normalizeKana, SMALL_FROM, SMALL_TO, toH
 import { feedText, flushRomaji, romajiToKana } from "../src/lib/romaji";
 import { createRng } from "../src/lib/rng";
 import { legacyTarget } from "../src/lib/routes";
+import { boardString, conflicts, isComplete, isPointSymmetric, parseBoard } from "../src/lib/nanpure/board";
+import { hintStage1, hintStage2, hintStage3, planHint } from "../src/lib/nanpure/hint";
+import { levelForDate, type Level } from "../src/lib/nanpure/level";
+import { grade } from "../src/lib/nanpure/logic";
+import { scoreNanpure } from "../src/lib/nanpure/score";
+import { countSolutions } from "../src/lib/nanpure/solve";
+import { generateNanpure } from "./nanpure/generate";
 import { computeStats } from "../src/lib/stats";
 import { betterSolve } from "../src/lib/storage";
 import { DEFAULT_BANK_DIR, readBank, readTemplates } from "./gen/bankio";
@@ -322,6 +331,57 @@ const synth = syntheticBank();
   assert(legacyTarget("?d=2026-11-10&x=1", "#a") === "crossword?d=2026-11-10&x=1#a", "クエリ全体とハッシュを残す");
   assert(legacyTarget("") === null && legacyTarget("?x=1") === null, "?d= が無ければ転送しない");
   console.log("[routes] OK");
+}
+
+// ---- 10) ナンプレ ----
+{
+  // 月・水・金・日（初級・中級・上級・難問）を 1 日ずつ。1 問は数ミリ秒〜2 秒程度
+  const dates = ["2026-11-23", "2026-11-25", "2026-11-27", "2026-11-29"];
+  assert(dates.map(levelForDate).join("") === "1234", "曜日 → 段階（月 初級・水 中級・金 上級・日 難問）");
+  const rng = createRng(20261118);
+  for (const date of dates) {
+    const p = generateNanpure(date);
+    const g = parseBoard(p.givens);
+    const sol = parseBoard(p.solution);
+    assert(g.every((d, i) => d === 0 || d === sol[i]), `${date}: 手がかりが解答と一致`);
+    assert(isComplete(sol), `${date}: 解答がルールどおり`);
+    assert(countSolutions(g, 2) === 1, `${date}: 答えが 1 つ`);
+    assert(isPointSymmetric(g), `${date}: 手がかりが点対称`);
+    const lv = p.level as Level;
+    assert(lv === levelForDate(date), `${date}: 段階が曜日どおり`);
+    const full = grade(g, 4);
+    assert(full.solved && full.tier === lv, `${date}: 段階 ${lv} の技法まで使えば解け、要る技法の段階がちょうど ${lv}`);
+    if (lv > 1) assert(!grade(g, (lv - 1) as Level).solved, `${date}: 1 つ下の段階の技法だけでは解けない`);
+    for (const st of full.steps) {
+      assert(!st.place || st.place.digit === sol[st.place.cell], `${date}: ${st.tech} が置く数字は解答と同じ`);
+      assert(st.elim.every((e) => e.digit !== sol[e.cell]), `${date}: ${st.tech} は解答の数字を消さない`);
+    }
+    assert(JSON.stringify(generateNanpure(date)) === JSON.stringify(p), `${date}: 同じ日付から同じ問題`);
+    // ヒント: 正しい途中盤面（手がかり＋解答の一部）から、決まるマスの数字は解答と一致し、文言が 3 段とも出る
+    for (let t = 0; t < 8; t++) {
+      const cells = sol.map((d, i) => (g[i] || rng.next() < 0.4 ? d : 0));
+      if (cells.every((d) => d > 0)) continue;
+      const h = planHint(cells);
+      assert(h !== null && cells[h.target.cell] === 0 && h.target.digit === sol[h.target.cell], `${date}: ヒントが決める数字は解答と一致`);
+      assert(!!hintStage1(h!) && !!hintStage2(h!).text && !!hintStage3(h!), `${date}: ヒントの文言`);
+    }
+  }
+  // ルール違反: 同じ行・列・ブロックの重複だけを拾う
+  const b = new Array(81).fill(0);
+  b[0] = 5;
+  b[8] = 5; // 同じ行
+  b[80] = 5; // 同じ列（8 列目）でも重複
+  b[40] = 3;
+  assert([...conflicts(b)].sort((x, y) => x - y).join(",") === "0,8,80", "ルール違反のマス");
+  // 採点: 手がかりは g、空欄 _、正誤 1/0。手がかりを書き換えた盤面は拒否（null）
+  const sol = "123456789456789123789123456214365897365897214897214365531642978642978531978531642";
+  const giv = "1" + "0".repeat(79) + "2";
+  const cells = "1" + "2" + "5" + "0".repeat(77) + "2";
+  const sc = scoreNanpure(sol, giv, cells)!;
+  assert(sc.mask.slice(0, 4) === "g10_" && sc.mask[80] === "g" && sc.correct === 1 && sc.total === 79, "採点の記号と数");
+  assert(scoreNanpure(sol, giv, "9" + cells.slice(1)) === null, "手がかりを書き換えた盤面は採点しない");
+  assert(boardString(parseBoard(sol)) === sol, "盤面の文字列と配列の往復");
+  console.log("[nanpure] OK");
 }
 
 console.log("✅ smoketest passed");
