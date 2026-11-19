@@ -21,6 +21,10 @@
 //   ⑰コード付きの答え合わせ・ヒントは記録され、ヒントは上限で止まり完答後は数えない
 //   ⑱ランキングはクロスワードと同じ条件・並び・写した値は変わらない ⑲公開済みの問題は変えられず消せない
 //   ⑳記録帳の削除でナンプレの行も消え、取り込みは再採点する ㉑TS と SQL の採点が一致 ㉒push の SQL が通り、公開済みは拒否される
+// 連続日数のランキング（008。「誰が何をできるか」の追加分は 008 の冒頭）:
+//   ㉓数えるのは日ごとのランキングに載った日だけ（取り込み・後から解いた過去の問題・30 秒未満は数えない）。今日がまだでも昨日まで
+//     続けば数え、1 日空けば数え直す。同じ日数は同じ順位。名前なし・掲載停止は載らない。ゲームごと。出力に id・コードが無く、
+//     集計の内部関数は anon から呼べない
 import fs from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -441,6 +445,7 @@ console.log("[sql] ⑬ ranking names OK");
     "sync_results(text,jsonb)",
     "nanpure_check(date,text,integer,text)", "nanpure_get_puzzle(date)", "nanpure_hint(date,text,text)", "nanpure_list_dates()",
     "nanpure_open(date,text)", "nanpure_ranking(date,text)", "nanpure_sync(text,jsonb)",
+    "streak_ranking(text,text)",
   ].sort();
   for (const role of ["anon", "authenticated"]) {
     const fns = (await db.query<{ f: string }>(
@@ -667,6 +672,98 @@ console.log("[sql] ㉑ score mirror OK");
   assert(f?.message.includes("PUZZLE_PUBLISHED_IMMUTABLE") === true, "公開済みの日の push は DB が拒否する");
 }
 console.log("[sql] ㉒ nanpure push OK");
+
+// ==== 連続日数のランキング（008）====
+await db.query("update record_books set created_at = now() - interval '2 hours' where true");
+await db.query("insert into puzzles (puzzle_date, spec, solution, answers) select jst_today() - g, '{}', $1, '{}' from generate_series(2, 10) g", [SOLUTION]);
+await db.query("insert into nanpure_puzzles (puzzle_date, givens, level, solution) select jst_today() - g, $1, 1, $2 from generate_series(2, 10) g", [NGIV, NSOL]);
+interface StreakRow { rank: number | null; name: string | null; current: number; best: number; today_done: boolean }
+interface Streak { today: string; total: number; rows: StreakRow[]; me: (StreakRow & { pos: number | null }) | null }
+const streak = (game: string | null, code: string | null = null) => anon<Streak>("select streak_ranking($1, $2) as r", [game, code]);
+/** 何日前（0 = 今日）に日ごとのランキングへ載ったことにする（写しを直接入れる） */
+const put = (b: Book, daysAgo: number[], o: { sec?: number; game?: "nanpure" } = {}) =>
+  o.game === "nanpure"
+    ? db.query(`insert into nanpure_ranking_entries (book_id, puzzle_date, opened_at, solved_at, sec, reveals, checks)
+        select $1, jst_today() - g, now(), now(), $3, 0, 1 from unnest($2::int[]) g`, [b.book_id, daysAgo, o.sec ?? 60])
+    : db.query(`insert into ranking_entries (book_id, puzzle_date, puzzle_version, opened_at, solved_at, sec, reveals, checks)
+        select $1, jst_today() - g, 1, now(), now(), $3, 0, 1 from unnest($2::int[]) g`, [b.book_id, daysAgo, o.sec ?? 60]);
+
+// ---- ㉓ 数えるのは日ごとのランキングに載った日だけ。今日がまだでも昨日まで続けば数え、1 日空けば数え直す ----
+{
+  const five = await mk("レンゾク");
+  await put(five, [0, 1, 2, 3, 4]);
+  const yday = await mk("キノウマデ");
+  await put(yday, [1, 2, 3]);
+  const gap = await mk("トギレ");
+  await put(gap, [0, 1, 2, 4, 5, 6, 7]);
+  const over = await mk("オワリ");
+  await put(over, [2, 3, 4, 5, 6, 7]);
+  const fast = await mk("ハヤスギ");
+  await put(fast, [1]);
+  await put(fast, [0], { sec: 10 }); // 30 秒未満は日ごとのランキングに載らないので、連続にも数えない
+  // 取り込み（昨日の完答）と、昨日の問題を今日コード付きで解いた分は数えない。今日の分だけ本当の流れで解く
+  const late = await anon<Book>("select create_book($1::jsonb) as r", [item(SOLUTION)]);
+  await anon("select set_ranking_name($1, $2) as r", [late.code, "アトカラ"]);
+  await checkP(late, SOLUTION, DATE);
+  await solveIn(late, 100);
+
+  const c = await streak("crossword");
+  const row = (n: string) => c.rows.find((x) => x.name === n);
+  assert(row("レンゾク")?.current === 5 && row("レンゾク")?.best === 5 && row("レンゾク")?.today_done === true, "5 日続けて今日も解いた人は 5 日");
+  assert(row("キノウマデ")?.current === 3 && row("キノウマデ")?.today_done === false, "今日がまだでも、昨日まで続いていれば数える");
+  assert(row("トギレ")?.current === 3 && row("トギレ")?.best === 4, "1 日空くと数え直し、最長は別に持つ");
+  assert(row("オワリ") === undefined, "昨日も今日も載っていなければ、ランキングには出ない");
+  const meOver = (await streak("crossword", over.code)).me;
+  assert(meOver?.rank === null && meOver.current === 0 && meOver.best === 6, `途切れた本人には 0 日と最長を返す（${JSON.stringify(meOver)}）`);
+  const meFast = (await streak("crossword", fast.code)).me!;
+  assert(meFast?.current === 1 && meFast.today_done === false, `30 秒未満の日は数えない（${JSON.stringify(meFast)}）`);
+  const meLate = (await streak("crossword", late.code)).me;
+  assert(meLate?.current === 1 && meLate.best === 1 && meLate.today_done === true, `取り込み・後から解いた過去の問題は数えない（${JSON.stringify(meLate)}）`);
+
+  // 同じ日数は同じ順位で、次の順位は人数分飛ぶ。上位 50 件に入らない自分の順位も返る
+  assert(row("レンゾク")?.rank === 1 && row("キノウマデ")?.rank === 2 && row("トギレ")?.rank === 2, "同じ日数は同じ順位");
+  assert(c.rows.length === 50 && c.total > 50 && meFast.rank === 4 && meFast.pos! > 50 && !c.rows.some((x) => x.name === "ハヤスギ"),
+    `rows は 50 件、50 件より後ろの自分にも順位と位置（${c.rows.length} / ${c.total} / ${meFast.rank} / ${meFast.pos}）`);
+  const meGap = (await streak("crossword", gap.code)).me!;
+  assert(meGap.pos !== null && c.rows[meGap.pos - 1]?.name === "トギレ", "pos は rows の中の自分の位置（同順位が並んでも見分けられる）");
+
+  // 名前なし・掲載停止は載らない（本人には日数を返す）。運用で 1 日分を消すと、そこで切れる
+  const nameless = await mk();
+  await put(nameless, [0, 1, 2, 3, 4, 5, 6]);
+  const banned = await mk("テイシ");
+  await put(banned, [0, 1, 2, 3, 4, 5, 6, 7]);
+  await db.query("update record_books set ranking_banned = true where id = $1", [banned.book_id]);
+  const c2 = await streak("crossword", nameless.code);
+  assert(c2.rows[0]?.name === "レンゾク" && !c2.rows.some((x) => x.current >= 7), "名前なし・掲載停止は載らない");
+  assert(c2.me?.name === null && c2.me.rank === null && c2.me.current === 7, "名前なしの本人には日数だけ返す");
+  await db.query("delete from ranking_entries where book_id = $1 and puzzle_date = jst_today() - 2", [five.book_id]);
+  const after = (await streak("crossword")).rows.find((x) => x.name === "レンゾク");
+  assert(after?.current === 2 && after.best === 2, "1 日分を消すと、連続はそこで切れる");
+
+  // ゲームごとに数える
+  const np = await mk("スウジ");
+  await put(np, [0, 1], { game: "nanpure" });
+  const n = await streak("nanpure");
+  assert(n.rows.find((x) => x.name === "スウジ")?.current === 2, "ナンプレの連続はナンプレの写しから数える");
+  assert(!n.rows.some((x) => x.name === "トギレ") && !(await streak("crossword")).rows.some((x) => x.name === "スウジ"), "ゲームの連続は混ざらない");
+
+  // 誤り: 知らないゲーム・でたらめなコード
+  for (const g of ["x", null]) {
+    assert((await failure(streak(g)))?.message.includes("BAD_GAME") === true, `ゲーム「${g}」は BAD_GAME`);
+  }
+  assert((await failure(streak("crossword", "0000000000000000")))?.message.includes("BAD_CODE") === true, "でたらめなコードは BAD_CODE");
+
+  // 出力に記録帳 id・ハッシュ・コードが無く、キーは決めたものだけ。内部関数は anon から呼べない
+  const r = await streak("crossword", five.code);
+  const json = JSON.stringify(r);
+  const ids = (await db.query<{ id: string; h: string }>("select id::text as id, encode(code_hash, 'hex') as h from record_books")).rows;
+  assert(ids.every(({ id, h }) => !json.includes(id) && !json.includes(h)) && !json.includes(five.code), "streak_ranking の出力に記録帳 id・ハッシュ・コードが無い");
+  const keys = (o: object) => Object.keys(o).sort().join(",");
+  assert(keys(r) === "me,rows,today,total" && r.rows.every((x) => keys(x) === "best,current,name,rank,today_done") && keys(r.me!) === "best,current,name,pos,rank,today_done",
+    `キーは決めたものだけ（${keys(r)} / ${keys(r.rows[0]!)}）`);
+  assert((await failure(anon("select count(*) as r from streak_runs('crossword')")))?.code === DENIED, "anon は streak_runs（id 付きの全員分）を呼べない");
+}
+console.log("[sql] ㉓ streak ranking OK");
 
 await db.close();
 console.log("✅ sqltest passed");

@@ -1,0 +1,12 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="ナンプレの連続日数ランキング — xword" page="ranking" game="nanpure">
+  <script>
+    import { NANPURE } from "../../app/games";
+    import { streakBoot } from "../../app/streak";
+    import { start } from "../../app/real";
+    start(streakBoot(NANPURE));
+  </script>
+</Layout>

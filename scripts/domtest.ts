@@ -28,7 +28,7 @@ import { memoryKV, NANPURE_RESULTS_KEY, progressKey, readLink, readResults, writ
 import { boardString, parseBoard } from "../src/lib/nanpure/board";
 import { scoreNanpure } from "../src/lib/nanpure/score";
 import { generateNanpure } from "./nanpure/generate";
-import type { Api, AppDeps, KV, Ranking, SolveRow, SyncItem } from "../src/lib/types";
+import type { Api, AppDeps, KV, Ranking, SolveRow, StreakRanking, SyncItem } from "../src/lib/types";
 import { readTemplates } from "./gen/bankio";
 import { generatePuzzle } from "./gen/generate";
 import { emptyHistory } from "./gen/history";
@@ -81,6 +81,7 @@ interface World {
     checkCodes: (string | null)[];
     open: { date: string; code: string }[];
     rankingCodes: (string | null)[];
+    streak: { game: string; code: string | null }[];
     names: (string | null)[];
     npCheck: number;
     npHint: number;
@@ -99,10 +100,10 @@ const emptyRanking = (date: string | null, code: string | null): Ranking => ({
 });
 /**
  * badCode: コード付きの呼び出しを BAD_CODE で拒否する（別端末で作り直された状態）
- * named: open_puzzle が「名前あり（参加中）」と返す / ranking: get_ranking の返り値
+ * named: open_puzzle が「名前あり（参加中）」と返す / ranking: get_ranking の返り値 / streak: streak_ranking の返り値
  */
-function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking; npSyncFail?: boolean } = {}): World {
-  const calls: World["calls"] = { check: 0, reveal: 0, sync: [], checkCodes: [], open: [], rankingCodes: [], names: [], npCheck: 0, npHint: 0, npSync: [], npOpen: 0 };
+function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking; streak?: StreakRanking; npSyncFail?: boolean } = {}): World {
+  const calls: World["calls"] = { check: 0, reveal: 0, sync: [], checkCodes: [], open: [], rankingCodes: [], streak: [], names: [], npCheck: 0, npHint: 0, npSync: [], npOpen: 0 };
   const npRows: SolveRow[] = [];
   const bad = (code: string | null) => {
     if (code && opts.badCode) throw new Error("BAD_CODE");
@@ -170,6 +171,11 @@ function makeWorld(opts: { badCode?: boolean; named?: boolean; ranking?: Ranking
       calls.names.push(name);
       if (name?.includes("ダメ")) throw new Error("NG_NAME");
       return name === null ? null : name.normalize("NFKC").trim(); // サーバーの正規化の代わり（全角にそろえる）
+    },
+    async getStreakRanking(game, code) {
+      calls.streak.push({ game, code });
+      bad(code);
+      return opts.streak ?? { today: DATE, total: 0, rows: [], me: code ? { name: null, rank: null, pos: null, current: 0, best: 0, todayDone: false } : null };
     },
     nanpure: {
       async get(date) {
@@ -664,6 +670,40 @@ const solveAll = async (dom: ReturnType<typeof setupDom>) => {
   assert(readLink(badKv) === null && bad.calls.rankingCodes.length === 2 && bad.calls.rankingCodes[1] === null, "BAD_CODE なら連携を外し、コードなしで読み直す");
   assert(dom3.root.querySelector('[data-role="rank-empty"]') !== null, "読み直した表を出す");
   console.log("[ranking: page] OK");
+}
+
+// ---- ⑫b 連続日数のランキング ----
+{
+  const { boot, streakBoot } = await import("../src/app/streak");
+  const { NANPURE } = await import("../src/app/games");
+  const srow = (rank: number, name: string, current: number) => ({ rank, name, current, best: current, todayDone: false });
+  // 同じ名前・同じ順位が並んでも、自分の行はサーバーが返す位置（pos）で 1 つに決まる
+  const rows = [srow(1, "<b>x</b>", 9), srow(2, "オナジ", 5), srow(2, "オナジ", 5)];
+  const kv = memoryKV();
+  writeLink(kv, LINK);
+  const world = makeWorld({ streak: { today: DATE, total: 3, rows, me: { name: "オナジ", rank: 2, pos: 3, current: 5, best: 5, todayDone: false } } });
+  const dom = setupDom("http://localhost/xword/crossword/streak");
+  await boot(dom.root, { api: world.api, storage: kv, now: () => NOW });
+  const trs = [...dom.root.querySelectorAll(".rank-table tbody tr")];
+  const mine = dom.root.querySelectorAll('[data-role="me-row"]');
+  assert(mine.length === 1 && trs.indexOf(mine[0] as HTMLTableRowElement) === 2, "自分の行は pos の 1 行だけ（同順位・同名でも取り違えない）");
+  const first = dom.root.querySelector(".rank-table tbody tr td:nth-child(2)")!;
+  assert(first.querySelector("b") === null && first.textContent === "<b>x</b>", "名前はエスケープして文字のまま出す");
+  assert(dom.root.querySelector('.rank-tabs a[aria-current="page"]')?.textContent === "連続日数", "タブは連続日数が今のページ");
+  assert(world.calls.streak.length === 1 && world.calls.streak[0]!.game === "crossword" && world.calls.streak[0]!.code === LINK.code, "クロスワードの連続をコード付きで読む");
+
+  // ナンプレのページはナンプレの連続を読む。50 件より後ろの自分は区切りの後に出す
+  const kv2 = memoryKV();
+  writeLink(kv2, LINK);
+  const top = Array.from({ length: 50 }, (_, i) => srow(1, `モブ${i}`, 3));
+  const np = makeWorld({ streak: { today: DATE, total: 60, rows: top, me: { name: "ワタシ", rank: 51, pos: 60, current: 1, best: 4, todayDone: true } } });
+  const dom2 = setupDom("http://localhost/xword/nanpure/streak");
+  await streakBoot(NANPURE)(dom2.root, { api: np.api, storage: kv2, now: () => NOW });
+  assert(np.calls.streak[0]?.game === "nanpure", "ナンプレのページはナンプレの連続を読む");
+  const me2 = dom2.root.querySelector<HTMLElement>('[data-role="me-row"]');
+  assert(dom2.root.querySelector(".rank-gap") !== null && me2?.textContent?.includes("ワタシ") === true && me2.textContent.includes("51"),
+    "50 件より後ろの自分の行を区切りの後に出す");
+  console.log("[ranking: streak page] OK");
 }
 
 // ==== ナンプレ ====

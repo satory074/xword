@@ -1,5 +1,6 @@
 // RPC が RAISE EXCEPTION で投げるエラーキー → 日本語メッセージ。
-// キーは supabase/migrations/002_rpc.sql・003_reveal_cell.sql・005_transfer_code.sql・006_ranking.sql・007_nanpure.sql と同期を保つこと。
+// キーは supabase/migrations/002_rpc.sql・003_reveal_cell.sql・005_transfer_code.sql・006_ranking.sql・007_nanpure.sql・
+// 008_streak_ranking.sql と同期を保つこと。
 const MESSAGES: Record<string, string> = {
   PUZZLE_NOT_AVAILABLE: "その日の問題はまだ公開されていません",
   PUZZLE_NOT_FOUND: "問題が見つかりません",
@@ -11,6 +12,7 @@ const MESSAGES: Record<string, string> = {
   BUSY: "混み合っています。時間をおいてもう一度お試しください",
   BAD_NAME: "名前は、ひらがな・カタカナ・漢字・英数字・「ー」の 1〜12 文字にしてください（空白・記号は使えません）",
   NG_NAME: "その名前は使えません。別の名前にしてください",
+  BAD_GAME: "ゲームの指定が正しくありません（ページを再読み込みしてください）",
 };
 
 function findKey(raw: string): string | null {

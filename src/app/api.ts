@@ -16,6 +16,8 @@ import type {
   Ranking,
   RankingRow,
   SolveRow,
+  StreakRanking,
+  StreakRow,
   SyncItem,
 } from "../lib/types";
 import { getSupabase } from "./supabase";
@@ -79,6 +81,24 @@ function mapRank(r: Row): RankingRow {
     checks: Number(r.checks),
     solvedAt: String(r.solved_at),
   };
+}
+
+function mapStreak(r: Row): StreakRanking {
+  const me = (r.me as Row | null) ?? null;
+  return {
+    today: r.today,
+    total: Number(r.total),
+    rows: ((r.rows as Row[]) ?? []).map((x): StreakRow => ({ ...mapStreakCounts(x), rank: Number(x.rank), name: String(x.name ?? "") })),
+    me: me
+      ? { ...mapStreakCounts(me), name: me.name ?? null, rank: numOrNull(me.rank), pos: numOrNull(me.pos) }
+      : null,
+  };
+}
+
+const numOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+
+function mapStreakCounts(r: Row): { current: number; best: number; todayDone: boolean } {
+  return { current: Number(r.current), best: Number(r.best), todayDone: r.today_done === true };
 }
 
 export function realApi(): Api {
@@ -156,6 +176,12 @@ export function realApi(): Api {
       const { data, error } = await sb.rpc("set_ranking_name", { p_code: code, p_name: name });
       if (error) fail(error);
       return data === null || data === undefined ? null : String(data);
+    },
+
+    async getStreakRanking(game, code): Promise<StreakRanking> {
+      const { data, error } = await sb.rpc("streak_ranking", { p_game: game, ...withCode(code) });
+      if (error) fail(error);
+      return mapStreak(data as Row);
     },
 
     nanpure: nanpureApi(sb),

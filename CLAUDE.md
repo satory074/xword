@@ -8,7 +8,7 @@ Astro 5, Tailwind v4, TypeScript, GitHub Pages 静的サイト ＋ Supabase（Po
 
 ```bash
 npm run dev / build / typecheck
-npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数・ナンプレの生成と段階）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるか・ランキングに載る条件・anon が呼べる関数の許可リストを検査）
+npm run test        # smoketest（テンプレート・カナ正規化と SQL の一致・語彙バンク lint・埋め・採点・連続日数・ナンプレの生成と段階）+ domtest（jsdom、フェイク Api）+ sqltest（PGlite に migrations を流し、誰が何をできるか・ランキングに載る条件・連続日数の数え方・anon が呼べる関数の許可リストを検査）
 npm run gen -- --date YYYY-MM-DD --days N [--force] [--mix 24/48/28] [--new 2] [--review 2]   # 問題生成 → ../xword-private/out/
 npm run push        # Supabase へ登録（.env の SUPABASE_SERVICE_ROLE_KEY）。--sql は接続せず SQL を書き出す
 npm run push -- --ng --sql > ../xword-private/ng_words.sql   # ランキング名の NG 語を入れ替える SQL（SQL Editor で流す。MCP には流さない）
@@ -56,6 +56,7 @@ npm run nanpure:stats > file.sql                  # 段階ごとの解答時間�
   - 名前の検査（文字種・1〜12 文字・NG 語）は **SQL だけ**（`normalize_ranking_name` / `ng_hit` / `fold_name`）。TS に鏡像を作らない。マイページは入力をそのまま送り、返ってきた正規化済みの名前を出す
   - NG 語の本物の一覧は非公開リポだけ。sqltest はテスト用の語を自分で入れる（CI に private は無い）
   - 防げない: コードなしで先に解いてから打ち込む・ヒント数を `sync_results` で下げる。「ゆるい自己申告」として README の運用 SQL で外す
+- **連続日数のランキング**（`008_streak_ranking.sql`。本番名は 009）: 数えるのは**日ごとのランキングに載った日だけ**（`ranking_entries` / `nanpure_ranking_entries` の 30 秒以上）。取り込み・後から解いた過去の問題を数えると、コードなしのヒントで誰でも最長を作れる。端末の `stats.ts` の連続日数とは別物で、一致させようとしない。表は足さず毎回写しから数える（`streak_runs` は記録帳 id 付きなので anon に出さない）。同じ日数は同じ順位なので、自分の行は rank でなく `me.pos` で見分ける。ページは `crossword/streak`・`nanpure/streak`（`streak.ts`）、日ごととはタブ（`rankTabs`）で行き来する
 - RPC のエラーは `api.ts` が `ApiError`（日本語 message ＋ 元の key）にして投げる。分岐は `errorKey(e)` で key を見る（message は日本語化済みなので文字列一致では判定できない）
 - **ナンプレ**:
   - 盤面は 81 文字の行優先（`0` が空欄）。採点の mask は `g` 手がかり / `1` / `0` / `_`。`scoreNanpure`（`src/lib/nanpure/score.ts`）と SQL `nanpure_score` は鏡像（sqltest ㉑ がランダムな盤面で突き合わせる）。ランキングの並びは `nanpure_ranking` で 4 か所目の写し

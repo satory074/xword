@@ -49,6 +49,12 @@ npm run nanpure:stats > stats.sql                    # 段階ごとの解答時�
 - 名前は自由入力（1〜12 文字、ひらがな・カタカナ・漢字・英数字・ー・々）。検査はサーバーだけ（`normalize_ranking_name`）。NG 語は `fold_name`（NFKC・ひらがな→カタカナ・小書き→大書き・ー除去）でそろえて部分一致（`ng_hit`）。一覧は `../xword-private/ng_words.txt` にだけ置く。同じ名前は許す。名前を変える・消すと全部の日に効く
 - **防げないこと**: 問題は誰でも見られるので、コードなし（シークレットウィンドウ等）で先に解いてから打ち込めば短いタイムが作れる。コードなしのヒントは数えられず、今日の未完答の行のヒント数は `sync_results` で下げられる。ランキングは「ゆるい自己申告」と割り切り、荒らしは下の「運用」の SQL で外す
 
+**連続日数のランキング**（`008_streak_ranking.sql`。冒頭に追加分の「誰が何をできるか」）。ゲームごと、いつも今日の時点（`streak` ページ。日ごとのランキングとはページ上のタブで行き来する）。
+- **数えるのは「日ごとのランキングに載った日」だけ**（`ranking_entries` / `nanpure_ranking_entries` の 30 秒以上の行）。過去の問題を後から解いた日・端末からの取り込みは数えない。過去の問題の答えはコードなしのヒントで誰でも出せるので、後から埋められる記録で並べると誰でも最長を作れるため。だからマイページの連続日数（端末の記録から数える。過去の問題を解けば埋まる）とは一致しないことがある（ページに注記あり）
+- 今の連続は「今日か昨日で終わる連続」（今日がまだでも昨日まで続いていれば数える。`stats.ts` と同じ起点）。暦の日で数える。ヒントを使っても途切れない
+- 並び: 今の連続が長い順。同じ日数は同じ順位（`rank()`）。上位 50 件＋自分の行。同順位が並ぶので、自分の行は `me.pos`（並びの位置）で見分ける（rank では取り違える）
+- 表は足さず、毎回写しから数える。名前を消す・掲載停止・1 日分の削除（下の「運用」の SQL）がそのまま連続にも効く
+
 ```
 src/lib/    純 TS（DOM・supabase 依存なし）: kana（正規化）/ romaji（ローマ字→カナ）/ grid（盤面・採点）/ bank（語彙索引）/ rng / date（JST）
             storage（端末保存・記録の優劣。結果のキーはゲームごと）/ stats（連続日数）/ share / errors / routes（古い URL の転送先）/ types（Api I/F = 境界）
@@ -56,15 +62,15 @@ src/lib/    純 TS（DOM・supabase 依存なし）: kana（正規化）/ romaji
 src/app/    DOM 層: supabase / api（Api 実装）/ real（エントリ）/ ui（通知・確認ダイアログ・dialog/popover の代替）/ routes（ゲームごとのリンク）
             hub（入口）/ puzzle（クロスワードの盤面・入力・答え合わせ）/ keyboard（50 音パネル・入力モード）/ nanpure/{play,daily,paper}
             / sync（引き継ぎコードの発行・入力・ゲームごとの同期）/ serverlink（コード付きの呼び出し）/ rankpanel（完成パネルの順位）
-            / games（過去の問題・ランキングのゲームごとの違い）/ archive / ranking / mypage
-src/pages/  index（入口）/ crossword/{index,archive,ranking} / nanpure/{index,archive,ranking,paper} / mypage / archive・ranking（旧 URL の転送）
+            / games（過去の問題・ランキングのゲームごとの違い）/ archive / ranking（日ごと）/ streak（連続日数）/ mypage
+src/pages/  index（入口）/ crossword/{index,archive,ranking,streak} / nanpure/{index,archive,ranking,streak,paper} / mypage / archive・ranking（旧 URL の転送）
 scripts/    gen.ts（生成 CLI）/ gen/{fill,lint,level,history,generate,preview,bankio}.ts / push.ts / stress.ts / bankstats.ts / wiki.ts
             gen-nanpure.ts / nanpure/{generate,io,preview}.ts / nanpure-stats.ts
             smoketest.ts / domtest.ts / sqltest.ts（「誰が何をできるか」・ランキングの条件・anon が呼べる関数の許可リストを PGlite で検査）
 data/templates/7x7.json   黒マステンプレート（7 種とその転置・反転のうち、実語彙で埋まることを確認した変種のみ）
 supabase/migrations/      001_schema.sql（テーブル・RLS・不変トリガー）/ 002_rpc.sql（RPC・権限）/ 003_reveal_cell.sql（1 文字ヒント）/ 004_drop_reveal_slot.sql
                           / 005_transfer_code.sql（ログイン廃止・引き継ぎコード）/ 006_ranking.sql（ランキング。クロスワードの誰が何をできるかの最新の表は冒頭）
-                          / 007_nanpure.sql（ナンプレ。ナンプレの誰が何をできるかは冒頭）
+                          / 007_nanpure.sql（ナンプレ。ナンプレの誰が何をできるかは冒頭）/ 008_streak_ranking.sql（連続日数のランキング）
 ../xword-private/         words/*.json（語彙バンク）・out/（クロスワードの生成結果、解答入り。難語の間隔反復の履歴でもある）
                           ・nanpure/out/（ナンプレの生成結果、解答入り）・ng_words.txt（ランキング名の NG 語）← 公開しない
 ```
@@ -201,6 +207,11 @@ curl -s "$U/rest/v1/rpc/nanpure_get_puzzle" -X POST "${H[@]}" -d '{}'           
 curl -s "$U/rest/v1/rpc/nanpure_get_puzzle" -X POST "${H[@]}" -d '{"p_date":"2099-01-01"}'       # → PUZZLE_NOT_AVAILABLE
 curl -s "$U/rest/v1/rpc/nanpure_score" -X POST "${H[@]}" -d '{"p_solution":"x","p_givens":"x","p_cells":"x"}'   # → 権限なし（内部関数）
 curl -s "$U/rest/v1/rpc/nanpure_sync" -X POST "${H[@]}" -d '{"p_code":"0000000000000000"}'      # → BAD_CODE
+# 連続日数（008。本番名 009_streak_ranking）
+curl -s "$U/rest/v1/rpc/streak_runs" -X POST "${H[@]}" -d '{"p_game":"crossword"}'               # → 権限なし（内部関数。記録帳 id 付きの全員分）
+curl -s "$U/rest/v1/rpc/streak_ranking" -X POST "${H[@]}" -d '{"p_game":"crossword"}'            # → today/total/rows/me:null だけ（id・ハッシュなし）
+curl -s "$U/rest/v1/rpc/streak_ranking" -X POST "${H[@]}" -d '{"p_game":"x"}'                    # → BAD_GAME
+curl -s "$U/rest/v1/rpc/streak_ranking" -X POST "${H[@]}" -d '{"p_game":"nanpure","p_code":"0000000000000000"}'   # → BAD_CODE
 ```
 
 ## 運用
@@ -226,3 +237,4 @@ curl -s "$U/rest/v1/rpc/nanpure_sync" -X POST "${H[@]}" -d '{"p_code":"000000000
   delete from nanpure_ranking_entries where book_id = '<id>' and puzzle_date = '<日付>';
   ```
 - ランキングを戻すとき: フロントを revert して push → SQL Editor で `005_transfer_code.sql` の `check_grid` の定義（`create or replace function check_grid` から `$$;` まで）だけを流す（ランキングへの書き込みが止まる。表は残してよい）
+- 連続日数のランキングだけを戻すとき: フロントを revert して push → SQL Editor で `drop function streak_ranking(text, text); drop function streak_runs(text);`（表は足していないので、消えるのは関数だけ）

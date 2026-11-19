@@ -1,6 +1,7 @@
 // ドメイン型と Api インターフェース。app/api.ts が Supabase 実装を提供し、
 // domtest はフェイク実装を注入する（このファイルが境界）。
 import type { Dir } from "./grid";
+import type { GameKey } from "./routes";
 
 export interface PublicSlot {
   id: string;
@@ -105,6 +106,8 @@ export interface Api {
   getRanking(date: string | null, code: string | null): Promise<Ranking>;
   /** ランキングの名前を付ける・変える・消す（null）。サーバーが正規化した名前（または null）を返す */
   setRankingName(code: string, name: string | null): Promise<string | null>;
+  /** 連続日数のランキング（RPC streak_ranking。ゲームごと）。code があれば自分の行（me）も返る */
+  getStreakRanking(game: GameKey, code: string | null): Promise<StreakRanking>;
   /** ナンプレ（007 の nanpure_* RPC）。記録帳（コード・名前）はクロスワードと共通 */
   nanpure: NanpureApi;
 }
@@ -181,6 +184,44 @@ export interface Ranking {
   rows: RankingRow[];
   /** コードを渡したときだけ */
   me: RankingMe | null;
+}
+
+/**
+ * 連続日数のランキングの 1 行（008 の streak_ranking）。数えるのは「日ごとのランキングに載った日」だけで、
+ * 過去の問題を後から解いた日・端末からの取り込みは数えない（端末の連続日数 stats.ts とは一致しないことがある）
+ */
+export interface StreakRow {
+  /** 同じ日数は同じ順位 */
+  rank: number;
+  name: string;
+  /** 今続いている日数（今日がまだでも昨日まで続いていれば数える） */
+  current: number;
+  /** 最長 */
+  best: number;
+  /** 今日の分がもう載っている */
+  todayDone: boolean;
+}
+
+/** 自分の状態。name が null なら未参加。rank が null なら載っていない（日数は名前が無くても返る） */
+export interface StreakMe {
+  name: string | null;
+  rank: number | null;
+  /** 並びの位置（1 始まり）。同じ順位が並ぶので、表の中の自分の行は rank ではなくこれで見分ける */
+  pos: number | null;
+  current: number;
+  best: number;
+  todayDone: boolean;
+}
+
+export interface StreakRanking {
+  /** サーバーが決めた JST 今日 */
+  today: string;
+  /** 今続いている人数（名前あり・掲載停止でない） */
+  total: number;
+  /** 上位 50 件まで */
+  rows: StreakRow[];
+  /** コードを渡したときだけ */
+  me: StreakMe | null;
 }
 
 /** 記録帳との同期結果。code はサーバーが正規化したもの（端末にはこれを保存する） */

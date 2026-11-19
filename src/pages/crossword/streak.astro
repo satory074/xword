@@ -1,0 +1,11 @@
+---
+import Layout from "../../layouts/Layout.astro";
+---
+
+<Layout title="クロスワードの連続日数ランキング — xword" page="ranking" game="crossword">
+  <script>
+    import { boot } from "../../app/streak";
+    import { start } from "../../app/real";
+    start(boot);
+  </script>
+</Layout>

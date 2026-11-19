@@ -1276,6 +1276,31 @@ a {
   margin: 0;
   font-weight: 700;
 }
+/* 日ごと / 連続日数 の切り替え。今いる方は色だけでなく太字と下線でも示す */
+.rank-tabs {
+  display: flex;
+  gap: 0.25rem;
+  margin: 0.25rem 0 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.rank-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--target);
+  padding: 0 0.8rem;
+  margin-bottom: -1px;
+  border-bottom: 3px solid transparent;
+  color: var(--ink-soft);
+  text-decoration: none;
+}
+.rank-tabs a:hover {
+  color: var(--ink);
+}
+.rank-tabs a[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 700;
+  border-bottom-color: var(--accent);
+}
 .rank-nav {
   display: flex;
   flex-wrap: wrap;

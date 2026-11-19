@@ -14,5 +14,8 @@ export const archiveHref = (g: GameKey): string => link(`${g}/archive`);
 export const rankingHref = (g: GameKey, date: string | null = null): string =>
   date ? `${link(`${g}/ranking`)}?d=${date}` : link(`${g}/ranking`);
 
+/** 連続日数のランキング（日付は無い。いつも今日の時点） */
+export const streakHref = (g: GameKey): string => link(`${g}/streak`);
+
 /** 共有テキストに載せる、そのゲームの入口の絶対 URL */
 export const shareUrl = (g: GameKey): string => `${window.location.origin}${link(`${g}/`)}`;
