@@ -46,6 +46,7 @@ npm run nanpure:stats > file.sql                  # 段階ごとの解答時間�
 - 配色はトークン経由だけ（直書きするとダークで反転しない）。ダークは白マスを灰にして黒マスと 3:1。値を変えたらコントラストを測り直す
 - **ヒントは 1 マス 1 文字**（`reveal_cell`）。`solves.reveals` は 003 以降「文字数」（002 までの行は語数）。旧 `reveal_slot` はキャッシュされた旧クライアント用に残し、`004_drop_reveal_slot.sql` で削除する
 - Supabase 無料枠は 1 週間無アクセスで停止 → `.github/workflows/keepalive.yml` が毎日 RPC を叩く
+- **同じ Supabase プロジェクトに `hiiki-ateru`（12球団当て）の集計が同居する**: スキーマ `hiiki`（API に出さない）と、public の関数 `hiiki_record_result`（anon 可）・`hiiki_export_counts`（service_role だけ）。定義は `../hiiki-ateru/supabase/migrations/001_hiiki.sql`。xword の sqltest ⑭ の許可リストは xword のマイグレーションだけを見るので影響しないが、本番の anon が呼べる関数はこの 1 つ分増える。keepalive はこの workflow が兼ねる
 - **引き継ぎコードは鍵**（16 文字 Crockford base32 = 80 bit）。DB には `sha256` だけを置き、平文を保存する列を作らない。生成も正規化（O→0、I/L→1、区切り除去）も**サーバーだけ**で行い、TS 側に鏡像を作らない（`sync_results` が正規化済みのコードを返し、端末はそれを `xword:link:v1` に保存）。共有テキストやログにコードを混ぜない
 - `BAD_CODE`（別端末で作り直し・削除）を受けたら連携だけ外す。**端末の記録は消さない**。答え合わせ・ヒントはコードなしで 1 回やり直す（`serverlink.ts` の `withLink`。クロスワードとナンプレで共通）
 - 表・RPC を足したら `scripts/sqltest.ts` の不変条件も直す。Supabase は public の表・関数に anon/authenticated の全権限を既定で付けるので、内部関数は `revoke execute`、表は `revoke all` を必ず書く（sqltest のスタブも同じ既定権限にしてある）。**sqltest ⑭ は anon / authenticated が実行できる関数を公開 RPC の許可リスト（`PUBLIC_RPC`）と完全一致で比べ、public の表に権限が 1 つでもあれば落ちる**。公開 RPC を足したら許可リストにも足す。`puzzles` だけ表の権限が残っていたのを 007 で剥がした（RLS で既に全拒否だった）
