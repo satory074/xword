@@ -1,65 +1,105 @@
 @import "tailwindcss";
 
 /*
- * 紙と鉛筆のクロスワード。生成り×墨×朱。ダークは墨の地に生成りの文字。
+ * 問題集に書き込む。活字（問題・カギ・手がかり）は墨、自分で入れた文字はブルーブラックのペンの手書き。
+ * 今いる場所は蛍光ペン（--marker / --word-bg / --cursor）、採点は赤ペン（誤りの取り消し線・完答の花丸）。地は方眼ノートの白、区切り線は方眼の淡い緑。
  * 文字は地に対して 4.5:1 以上、黒マスと白マスは 3:1 以上（値の組み合わせは計算で確かめてある。変えたら測り直す）。
  * 色は必ずトークン経由で使う（直書きするとダークで反転しない）。
  */
+
+/*
+ * 手書きの書体（Klee One 600, SIL OFL）。盤面に自分で入れたカタカナと数字にだけ使うので、
+ * fontsource の分割ファイルのうちカタカナ（119・モだけ 116）と数字（118）の 3 つだけを読む（合わせて約 70KB）。
+ * unicode-range を絞ってあるので、ほかの文字は活字の書体のまま。
+ */
+@font-face {
+  font-family: "xw-hand";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource/klee-one/files/klee-one-119-600-normal.woff2") format("woff2");
+  unicode-range: U+30A1-30E1, U+30E3-30ED, U+30EF-30F0, U+30F2-30F4, U+30FC;
+}
+@font-face {
+  font-family: "xw-hand";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource/klee-one/files/klee-one-116-600-normal.woff2") format("woff2");
+  unicode-range: U+30E2;
+}
+@font-face {
+  font-family: "xw-hand";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("../../node_modules/@fontsource/klee-one/files/klee-one-118-600-normal.woff2") format("woff2");
+  unicode-range: U+0030-0039;
+}
+
 :root {
   color-scheme: light dark;
 
-  --bg: #f7f3ea;
-  --surface: #fffdf8;
-  --surface-2: #efe9dc;
-  --border: #d9d1c0; /* 飾りの区切り線 */
-  --border-strong: #8a8273; /* 入力欄などの枠（3:1 以上） */
-  --ink: #1d1b17;
-  --ink-soft: #665f53;
-  --accent: #d9482b; /* 朱: 塗り・ロゴ */
-  --accent-ink: #a8361b; /* 朱の文字・主ボタンの地・フォーカス輪郭 */
+  --font-print: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", "Yu Gothic UI", Meiryo, system-ui, sans-serif;
+  --font-hand: "xw-hand", "Klee One", "UD Digi Kyokasho N-B", var(--font-print);
+
+  --bg: #f5f7f4; /* 方眼ノートの白 */
+  --surface: #ffffff;
+  --surface-2: #e9eee9;
+  --border: #cddbd3; /* 方眼の罫（飾りの区切り線） */
+  --border-strong: #7d8f87; /* 入力欄などの枠（3:1 以上） */
+  --ink: #1a1d21; /* 活字の墨 */
+  --ink-soft: #586166;
+  --accent: #2f5bb0; /* ペンのインク: 塗り */
+  --accent-ink: #1f3f7a; /* ブルーブラック: リンク・主ボタンの地・フォーカス輪郭 */
   --on-accent: #ffffff;
-  --accent-soft: #fbe3dc;
-  --cross-soft: #f1ebdf;
-  --ok: #22764a;
+  --accent-soft: #dfe7f5;
+  --cross-soft: #eef3ef;
+  --ok: #1d7347;
+  --marker: #ffe45c; /* 蛍光ペン: 今いるページ・タブの下線 */
+  --pen-red: #cc2f26; /* 赤ペン: 花丸・完成の見出し */
 
   /* 盤面 */
-  --cell-bg: #fffdf8;
-  --cell-ink: #1d1b17;
-  --cell-soft: #665f53; /* 変換中の仮表示 */
-  --cell-num: #665f53;
-  --block: #1d1b17;
-  --grid-line: #1d1b17;
-  --word-bg: #fbe3dc;
-  --cursor: #ffd166;
-  --cursor-ink: #1d1b17;
-  --wrong-bg: #ffdcd8;
+  --cell-bg: #ffffff;
+  --cell-ink: #1f3f7a; /* 自分で入れた文字（手書き・ペン） */
+  --cell-print: #1a1d21; /* ヒントで開いた文字（活字） */
+  --cell-soft: #6b7478; /* 変換中の仮表示 */
+  --cell-num: #4f585d;
+  --block: #1a1d21;
+  --grid-line: #1a1d21;
+  --word-bg: #fff3a1; /* 選んでいる語: 蛍光ペン */
+  --cursor: #ffd84a; /* カーソル: 濃い蛍光ペン＋墨の内枠 */
+  --cursor-ink: #1a1d21;
+  --wrong-bg: #fde1dd;
   --wrong-ink: #b3261e;
-  --ok-bg: #dff3e6;
+  --ok-bg: #e3f1e7;
+  --hint-mark: #cc2f26; /* ヒントで開いたマスの右上の三角 */
 
-  --toast-bg: #1d1b17;
-  --toast-ink: #f7f3ea;
+  --toast-bg: #1a1d21;
+  --toast-ink: #f5f7f4;
   --toast-error-bg: #b3261e;
 
-  /* ナンプレの盤面（黒マスが無いので、地は白いまま・線で区切る） */
-  --np-cell: #fffdf8;
-  --np-line: #c9c1b1; /* マスの区切り（飾り） */
-  --np-box: #1d1b17; /* ブロックの区切り・外枠 */
-  --np-given: #1d1b17;
-  --np-entry: #2155a3; /* 自分で入れた数字 */
-  --np-note: #5f584c;
-  --np-peer: #f1ebdf; /* カーソルの行・列・ブロック */
-  --np-same: #f6d7cc; /* カーソルと同じ数字 */
-  --np-cursor: #ffd166;
-  --np-cursor-ink: #1d1b17;
-  --np-conflict: #b3261e; /* ルール違反の数字 */
-  --np-hint: #cfe3ff; /* ヒントの 2 段目: 光らせるマスの地（地だけでは 3:1 に届かないので --np-hint-line の枠も付ける） */
-  --np-hint-ink: #1d1b17;
-  --np-hint-line: #2155a3;
-  --np-elim: #a8361b; /* ヒントの 2 段目: 枠で示すマス（点線） */
+  /* ナンプレの盤面（黒マスが無いので、地は白いまま・線で区切る。細線は方眼の緑） */
+  --np-cell: #ffffff;
+  --np-line: #b4cdc2; /* マスの区切り（飾り） */
+  --np-box: #1a1d21; /* ブロックの区切り・外枠 */
+  --np-given: #1a1d21;
+  --np-entry: #1f4fa0; /* 自分で入れた数字（手書き・ペン） */
+  --np-note: #586166;
+  --np-peer: #eef3ef; /* カーソルの行・列・ブロック */
+  --np-same: #fff1a0; /* カーソルと同じ数字: 蛍光ペン */
+  --np-cursor: #ffd84a;
+  --np-cursor-ink: #1a1d21;
+  --np-conflict: #c42b22; /* ルール違反の数字 */
+  --np-hint: #ffd6e8; /* ヒントの 2 段目: 光らせるマスの地（桃色の蛍光ペン。地だけでは 3:1 に届かないので --np-hint-line の枠も付ける） */
+  --np-hint-ink: #1a1d21;
+  --np-hint-line: #a3306a;
+  --np-elim: #a3306a; /* ヒントの 2 段目: 枠で示すマス（点線） */
 
-  --r-md: 12px;
-  --r-sm: 8px;
-  --shadow-card: 0 1px 4px rgb(40 30 10 / 0.12);
+  --r-md: 6px;
+  --r-sm: 4px;
+  /* 浮いているもの（トースト・メニュー・ダイアログ）だけに付ける影 */
+  --shadow-float: 0 6px 24px rgb(26 29 33 / 0.18);
   /* 操作できるものの最小サイズ（WCAG 2.5.8 は 24px、タッチは 44px） */
   --target: 24px;
 }
@@ -69,56 +109,61 @@
   }
 }
 @media (prefers-color-scheme: dark) {
+  /* 夜のノート: 紺墨の地に、生成りではなく灰白の文字。ペンは明るい青、蛍光ペンは沈めた黄 */
   :root {
-    --bg: #191714;
-    --surface: #24211d;
-    --surface-2: #2f2b26;
-    --border: #463f36;
-    --border-strong: #8c8374;
-    --ink: #efe8da;
-    --ink-soft: #b3aa9a;
-    --accent: #e2603f;
-    --accent-ink: #f28b6e;
-    --on-accent: #191714;
-    --accent-soft: #4b2c22;
-    --cross-soft: #2c2823;
-    --ok: #6cc995;
+    --bg: #161a20;
+    --surface: #1e232b;
+    --surface-2: #272d36;
+    --border: #36404a;
+    --border-strong: #7f8b96;
+    --ink: #e8ece7;
+    --ink-soft: #a5aeb4;
+    --accent: #8fb3ff;
+    --accent-ink: #a9c4ff;
+    --on-accent: #10151c;
+    --accent-soft: #263655;
+    --cross-soft: #232a32;
+    --ok: #6fcf98;
+    --marker: #735c16;
+    --pen-red: #ffaba2;
 
     /* 白マスは灰にして黒マス（真っ黒）と 3:1 を保つ */
-    --cell-bg: #635c51;
-    --cell-ink: #fbf5e8;
-    --cell-soft: #e2dbcb;
-    --cell-num: #ece5d6;
+    --cell-bg: #5f6670;
+    --cell-ink: #e3ebff;
+    --cell-print: #ffffff;
+    --cell-soft: #d9dee2;
+    --cell-num: #eef1ee;
     --block: #000000;
-    --grid-line: #141210;
-    --word-bg: #86503f;
-    --cursor: #e6b54a;
-    --cursor-ink: #191714;
-    --wrong-bg: #7d2f2b;
+    --grid-line: #0e1115;
+    --word-bg: #735c16;
+    --cursor: #e8c547;
+    --cursor-ink: #161a20;
+    --wrong-bg: #7a2d2a;
     --wrong-ink: #ffd6d0;
-    --ok-bg: #33573f;
+    --ok-bg: #2f5440;
+    --hint-mark: #ffc4bc;
 
-    --toast-bg: #efe8da;
-    --toast-ink: #191714;
+    --toast-bg: #e8ece7;
+    --toast-ink: #161a20;
     --toast-error-bg: #ff8f84;
 
-    --np-cell: #24211d;
-    --np-line: #4a443b;
-    --np-box: #d9d1c0;
-    --np-given: #f3ecdf;
-    --np-entry: #93bcff;
-    --np-note: #c2b9a9;
-    --np-peer: #3a352e;
-    --np-same: #5a3529;
-    --np-cursor: #e6b54a;
-    --np-cursor-ink: #191714;
-    --np-conflict: #ff8f84;
-    --np-hint: #22405f;
-    --np-hint-ink: #f3ecdf;
-    --np-hint-line: #93bcff;
-    --np-elim: #f28b6e;
+    --np-cell: #1e232b;
+    --np-line: #3c4a46;
+    --np-box: #d5dcd6;
+    --np-given: #f1f4ef;
+    --np-entry: #9dbcff;
+    --np-note: #b3bcc1;
+    --np-peer: #2a313a;
+    --np-same: #5c4a14;
+    --np-cursor: #e8c547;
+    --np-cursor-ink: #161a20;
+    --np-conflict: #ff8a7f;
+    --np-hint: #4d2340;
+    --np-hint-ink: #f1f4ef;
+    --np-hint-line: #ff8fc8;
+    --np-elim: #ff8fc8;
 
-    --shadow-card: 0 1px 4px rgb(0 0 0 / 0.5);
+    --shadow-float: 0 6px 24px rgb(0 0 0 / 0.6);
   }
 }
 
@@ -127,11 +172,21 @@ html {
   color: var(--ink);
 }
 body {
-  font-family:
-    "Hiragino Sans", "Hiragino Kaku Gothic ProN", "BIZ UDPGothic", Meiryo, system-ui, sans-serif;
-  line-height: 1.6;
+  font-family: var(--font-print);
+  font-size: 1rem;
+  line-height: 1.7;
   background: var(--bg);
   -webkit-tap-highlight-color: transparent;
+}
+/* 見出し・ナビ・ボタンはカナを詰める（palt）。本文は詰めない */
+:where(h1, h2, h3, .brand, .header-nav, .sub-nav, .btn, .hub-title, .rank-tabs) {
+  font-feature-settings: "palt";
+}
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
 }
 .tnum {
   font-variant-numeric: tabular-nums;
@@ -141,16 +196,20 @@ body {
   margin: 0 auto;
   padding: 1rem max(1rem, env(safe-area-inset-right, 0px)) 3rem max(1rem, env(safe-area-inset-left, 0px));
 }
+/* 文字の大きさは 12 / 14 / 16 / 18 / 24 / 36px の段だけを使う */
 h1 {
-  font-size: 1.25rem;
+  font-size: 1.5rem;
   font-weight: 800;
-  margin: 0.25rem 0 0.75rem;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
+  margin: 0.5rem 0 1rem;
   text-wrap: balance;
 }
 h2 {
-  font-size: 1rem;
+  font-size: 1.125rem;
   font-weight: 700;
-  margin: 1rem 0 0.4rem;
+  line-height: 1.45;
+  margin: 1.25rem 0 0.5rem;
   text-wrap: balance;
 }
 p,
@@ -159,6 +218,11 @@ li {
 }
 a {
   color: var(--accent-ink);
+  text-underline-offset: 0.2em;
+  text-decoration-thickness: 1px;
+}
+a:hover {
+  text-decoration-thickness: 2px;
 }
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
   outline: 3px solid var(--accent-ink);
@@ -181,7 +245,7 @@ a {
 
 /* ---- ヘッダー（sticky にしない: スマホで OS キーボードが出たときに縦幅を食わない） ---- */
 .site-header {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 2px solid var(--ink);
   background: var(--bg);
   padding-top: env(safe-area-inset-top, 0px);
 }
@@ -193,16 +257,28 @@ a {
   align-items: center;
   gap: 0.75rem;
 }
+/* ロゴ: 先頭の x を盤面のマス 1 つに入れる */
 .brand {
-  font-weight: 900;
-  font-size: 1.2rem;
-  letter-spacing: 0.02em;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15em;
+  font-weight: 800;
+  font-size: 1.125rem;
+  letter-spacing: 0.01em;
   color: var(--ink);
   text-decoration: none;
   white-space: nowrap;
 }
-.brand-accent {
-  color: var(--accent);
+.brand-cell {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.4em;
+  block-size: 1.4em;
+  border: 2px solid var(--ink);
+  background: var(--cursor);
+  color: var(--cursor-ink);
+  line-height: 1;
+  padding-bottom: 0.1em;
 }
 .header-nav {
   display: flex;
@@ -215,26 +291,33 @@ a {
   align-items: center;
   color: var(--ink-soft);
   text-decoration: none;
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   padding: 0.2rem 0.6rem;
   border-radius: var(--r-sm);
   white-space: nowrap;
 }
 .header-nav a:hover {
-  background: var(--surface-2);
   color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
 }
-/* aria-current: ゲームのタブは "true"（そのゲームの中にいる）、ページは "page" */
+/*
+ * aria-current: ゲームのタブは "true"（そのゲームの中にいる）、ページは "page"。
+ * 今いる場所は蛍光ペンの線（文字の下半分に太い下線を敷く）＋太字。色だけで区別しない
+ */
 .header-nav a[aria-current],
-.sub-nav a[aria-current="page"] {
-  background: var(--surface-2);
+.sub-nav a[aria-current="page"],
+.rank-tabs a[aria-current="page"] {
   color: var(--ink);
   font-weight: 700;
+  text-decoration-line: underline;
+  text-decoration-color: var(--marker);
+  text-decoration-thickness: 0.5em;
+  text-underline-offset: -0.32em;
+  text-decoration-skip-ink: none;
 }
 .brand[aria-current="page"] {
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 4px;
+  text-decoration: none;
 }
 /* 2 段目: 選んでいるゲームの中のページ */
 .header-sub {
@@ -253,22 +336,23 @@ a {
   min-block-size: var(--target);
   color: var(--ink-soft);
   text-decoration: none;
-  font-size: 0.82rem;
+  font-size: 0.75rem;
   padding: 0.1rem 0.55rem;
   border-radius: var(--r-sm);
   white-space: nowrap;
 }
 .sub-nav a:hover {
-  background: var(--surface-2);
   color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
 }
 
 /* ---- 汎用 ---- */
+/* 紙を 1 枚置いた面。影は付けない（ノートの上の付箋ではなく、同じ紙の上の囲み） */
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--r-md);
-  box-shadow: var(--shadow-card);
 }
 .pad {
   padding: 1rem;
@@ -283,7 +367,7 @@ a {
   color: var(--ink);
   border-radius: var(--r-sm);
   padding: 0.45rem 0.9rem;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
   cursor: pointer;
   text-decoration: none;
   transition: background-color 0.12s;
@@ -300,6 +384,7 @@ a {
   border-color: var(--accent-ink);
   color: var(--on-accent);
   font-weight: 700;
+  padding-inline: 1.25rem;
 }
 .btn-primary:hover {
   background: var(--accent-ink);
@@ -307,7 +392,7 @@ a {
 }
 .btn-sm {
   padding: 0.3rem 0.65rem;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
 }
 .btn-ghost {
   background: transparent;
@@ -319,7 +404,7 @@ a {
 }
 .muted {
   color: var(--ink-soft);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
 }
 .error-panel {
   border: 1px solid var(--wrong-ink);
@@ -327,7 +412,7 @@ a {
   padding: 1rem;
   color: var(--wrong-ink);
   white-space: pre-wrap;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 /* ---- 通知（ui.ts の notify）---- */
@@ -350,8 +435,8 @@ a {
   color: var(--toast-ink);
   border-radius: var(--r-md);
   padding: 0.6rem 0.6rem 0.6rem 1.1rem;
-  box-shadow: var(--shadow-card);
-  font-size: 0.92rem;
+  box-shadow: var(--shadow-float);
+  font-size: 0.875rem;
   white-space: pre-wrap;
 }
 .toast.toast-error {
@@ -385,7 +470,7 @@ a {
 }
 .play-title {
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 1.125rem;
 }
 .play-meta {
   display: flex;
@@ -420,7 +505,8 @@ a {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: stretch;
-  background: var(--surface-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: var(--r-sm);
   min-block-size: 3.3rem;
 }
@@ -439,22 +525,25 @@ a {
 }
 .clue-body {
   text-align: left;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
   line-height: 1.4;
   padding: 0.35rem 0.25rem;
   background: transparent;
   color: var(--ink);
   cursor: pointer;
 }
+/* 「ヨコ 1」: 蛍光ペンを引いた見出し（盤面の選んでいる語と同じ色） */
 .clue-dir {
-  font-weight: 700;
-  color: var(--accent-ink);
-  margin-right: 0.3rem;
+  font-weight: 800;
+  color: var(--ink);
+  background: var(--word-bg);
+  padding: 0.05rem 0.35rem;
+  margin-right: 0.35rem;
   white-space: nowrap;
 }
 .clue-len {
   color: var(--ink-soft);
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   margin-left: 0.25rem;
 }
 
@@ -472,6 +561,7 @@ a {
   background: var(--grid-line);
   user-select: none;
 }
+/* 自分で入れた文字は手書きの書体・ペンの色。ヒントで開いた文字だけ活字（.is-revealed） */
 .xw-cell {
   position: relative;
   background: var(--cell-bg);
@@ -480,8 +570,10 @@ a {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: calc(var(--cell) * 0.5);
-  font-weight: 700;
+  font-family: var(--font-hand);
+  font-size: calc(var(--cell) * 0.56);
+  font-weight: 600;
+  line-height: 1;
   cursor: pointer;
 }
 .xw-cell.is-black {
@@ -492,14 +584,16 @@ a {
   background: var(--word-bg);
 }
 .xw-cell.is-solved {
-  background: var(--ok-bg);
+  background: var(--cell-bg);
 }
 .xw-cell.is-wrong {
   background: var(--wrong-bg);
 }
+/* 誤り: 赤ペンの取り消し線（色だけで区別しない） */
 .xw-cell.is-wrong .xw-ch {
   color: var(--wrong-ink);
   text-decoration: line-through;
+  text-decoration-thickness: 2px;
 }
 /* カーソル: 色（黄）に加えて墨の内枠。色だけで区別しない */
 .xw-cell.is-cursor {
@@ -529,21 +623,29 @@ a {
   right: 0;
   border-style: solid;
   border-width: 0 calc(var(--cell) * 0.22) calc(var(--cell) * 0.22) 0;
-  border-color: transparent var(--accent) transparent transparent;
+  border-color: transparent var(--hint-mark) transparent transparent;
+}
+.xw-cell.is-revealed:not(.is-cursor) .xw-ch {
+  color: var(--cell-print);
+}
+.xw-cell.is-revealed .xw-ch {
+  font-family: var(--font-print);
+  font-weight: 800;
+  font-size: 0.9em;
 }
 /* IME 変換中・未確定ローマ字の仮表示 */
 .xw-cell.is-preview .xw-ch {
   color: var(--cell-soft);
-  font-weight: 500;
 }
 .xw-cell.is-cursor.is-preview .xw-ch {
   color: var(--cursor-ink);
 }
 .xw-num {
   position: absolute;
-  top: 1px;
+  top: 2px;
   left: 3px;
-  font-size: calc(var(--cell) * 0.24);
+  font-family: var(--font-print);
+  font-size: calc(var(--cell) * 0.22);
   font-weight: 600;
   color: var(--cell-num);
   line-height: 1;
@@ -592,16 +694,17 @@ a {
   }
 }
 .kb-toggle {
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   white-space: nowrap;
   padding: 0 0.25rem;
 }
 .kb-key {
   min-block-size: clamp(36px, 6.2svh, var(--target));
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-bottom-color: var(--border-strong);
+  border-radius: var(--r-sm);
   background: var(--surface);
-  font-size: 1.05rem;
+  font-size: 1.125rem;
   font-weight: 600;
   cursor: pointer;
   color: var(--ink);
@@ -614,10 +717,11 @@ a {
   background: var(--surface-2);
 }
 .kb-del {
-  background: var(--accent-soft);
+  background: var(--wrong-bg);
+  color: var(--wrong-ink);
 }
 .kb-wide {
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 
 /* ---- 盤面下のボタンと状態行 ---- */
@@ -629,7 +733,7 @@ a {
   min-block-size: 1.5em;
   margin: 0;
   text-align: center;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   color: var(--ink);
 }
 .tool-buttons {
@@ -649,7 +753,7 @@ a {
 }
 @keyframes ready-pulse {
   0% {
-    box-shadow: 0 0 0 0 var(--accent);
+    box-shadow: 0 0 0 0 var(--accent-ink);
   }
   100% {
     box-shadow: 0 0 0 8px transparent;
@@ -667,6 +771,9 @@ a {
 /* ---- カギ一覧 ---- */
 .clue-lists h2 {
   margin: 0.25rem 0 0.4rem;
+  padding-bottom: 0.25rem;
+  border-bottom: 2px solid var(--ink);
+  font-size: 1rem;
 }
 .clue-lists ol {
   list-style: none;
@@ -684,15 +791,15 @@ a {
   background: transparent;
   color: var(--ink);
   cursor: pointer;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
   line-height: 1.45;
 }
 .clue-item:hover {
   background: var(--surface-2);
 }
 .clue-item.is-active {
-  background: var(--accent-soft);
-  border-left-color: var(--accent-ink);
+  background: var(--word-bg);
+  border-left-color: var(--ink);
 }
 /* 交差するカギ: 淡い地と左の細線 */
 .clue-item.is-cross {
@@ -706,6 +813,7 @@ a {
   font-weight: 700;
   min-width: 1.6em;
   text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .clue-text {
   flex: 1;
@@ -767,7 +875,7 @@ a {
   background: transparent;
 }
 .timer-icon {
-  font-size: 0.8rem;
+  font-size: 0.75rem;
 }
 .timer-btn:disabled .timer-icon {
   display: none;
@@ -777,7 +885,7 @@ a {
   line-height: 1;
 }
 .new-puzzle-link {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -793,7 +901,7 @@ a {
   color: var(--ink);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-float);
 }
 .menu:not([popover])[hidden] {
   display: none;
@@ -809,7 +917,7 @@ a {
   background: transparent;
   color: var(--ink);
   cursor: pointer;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 .menu-item:hover {
   background: var(--surface-2);
@@ -826,7 +934,7 @@ a {
 .intro {
   padding: 0.75rem 1rem;
   margin-bottom: 0.75rem;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 .intro p {
   margin: 0 0 0.5rem;
@@ -872,17 +980,17 @@ a {
   border-radius: var(--r-md);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-float);
 }
 .dialog::backdrop {
   background: rgb(0 0 0 / 0.45);
 }
 .dialog h2 {
   margin-top: 0;
-  font-size: 1.15rem;
+  font-size: 1.125rem;
 }
 .dialog h3 {
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 700;
   margin: 1rem 0 0.4rem;
 }
@@ -900,12 +1008,12 @@ a {
   list-style: disc;
   display: grid;
   gap: 0.35rem;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 .help-keys {
   display: grid;
   gap: 0.2rem;
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   margin: 0;
 }
 .help-keys > div {
@@ -936,9 +1044,12 @@ a {
 .solved-panel {
   text-align: center;
 }
+/* 「完成！」は赤ペンの書き込み */
 .solved-panel h2 {
-  margin: 0 0 0.6rem;
-  font-size: 1.4rem;
+  margin: 0 0 0.75rem;
+  font-size: 1.5rem;
+  font-weight: 800;
+  color: var(--pen-red);
 }
 .solved-stats {
   display: grid;
@@ -947,17 +1058,17 @@ a {
   margin: 0 0 0.6rem;
 }
 .solved-stats dt {
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   color: var(--ink-soft);
 }
 .solved-stats dd {
   margin: 0;
-  font-size: 1.15rem;
+  font-size: 1.125rem;
   font-weight: 800;
 }
 .next-puzzle {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
   color: var(--ink-soft);
 }
 .share-text {
@@ -970,25 +1081,54 @@ a {
   background: var(--surface);
   color: var(--ink);
 }
-/* いま解けたとき: マスが左上から斜めに順に色づく（動きを減らす設定では出さない） */
-@media (prefers-reduced-motion: no-preference) {
-  .xw-grid.is-celebrate .xw-cell.is-solved {
-    animation: cell-pop 0.45s ease-out both;
-    animation-delay: calc(var(--d, 0) * 45ms);
+/* ---- 花丸（完答の印。線は Layout.astro の symbol、ui.ts の hanamaruSvg / stampHanamaru）----
+ * 線の色は赤ペン。太さは大きさごとに viewBox（100）基準で決める。
+ * 盤面では押せない重ね絵にし、いま解けたときだけ一筆で描く（このサイトで唯一、操作なしで動くもの。動きを減らす設定では描いた後の姿だけ）
+ */
+.hanamaru {
+  display: block;
+  color: var(--pen-red);
+  overflow: visible;
+}
+.solved-stamp {
+  position: absolute;
+  inset: 1%;
+  pointer-events: none;
+  z-index: 2;
+}
+.hanamaru-board {
+  width: 100%;
+  height: 100%;
+  stroke-width: 1.1;
+  opacity: 0.9;
+  rotate: -6deg;
+}
+@media (prefers-color-scheme: light) {
+  .hanamaru-board,
+  .hanamaru-stamp {
+    mix-blend-mode: multiply;
   }
 }
-@keyframes cell-pop {
-  0% {
-    background: var(--cell-bg);
-    scale: 1;
+@media (prefers-reduced-motion: no-preference) {
+  .hanamaru.is-drawing {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+    animation: hanamaru-draw 1.2s cubic-bezier(0.5, 0.1, 0.3, 1) 0.2s forwards;
   }
-  50% {
-    scale: 1.08;
+}
+@keyframes hanamaru-draw {
+  to {
+    stroke-dashoffset: 0;
   }
-  100% {
-    background: var(--ok-bg);
-    scale: 1;
-  }
+}
+/* 一覧の「完答」の前の小さな花丸 */
+.hanamaru-mark {
+  display: inline-block;
+  inline-size: 1.5em;
+  block-size: 1.5em;
+  stroke-width: 5;
+  vertical-align: -0.35em;
+  flex: none;
 }
 
 /* ---- 読み込み中の骨組み ---- */
@@ -1002,9 +1142,10 @@ a {
 
 /* ---- 過去の問題 ---- */
 .archive-month h2 {
-  margin: 1.25rem 0 0.25rem;
-  font-size: 0.95rem;
-  color: var(--ink-soft);
+  margin: 1.5rem 0 0.25rem;
+  padding-bottom: 0.25rem;
+  font-size: 1rem;
+  border-bottom: 2px solid var(--ink);
 }
 .archive-list {
   list-style: none;
@@ -1029,15 +1170,13 @@ a {
   font-size: 0.75rem;
   font-weight: 700;
   padding: 0.05rem 0.45rem;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
+  background: var(--marker);
+  color: var(--ink);
 }
 .archive-tag {
   font-size: 0.75rem;
   font-weight: 700;
   padding: 0.05rem 0.45rem;
-  border-radius: 999px;
   border: 1px solid var(--border-strong);
   color: var(--ink-soft);
 }
@@ -1047,11 +1186,12 @@ a {
   align-items: baseline;
   gap: 0.35rem;
   color: var(--ink-soft);
-  font-size: 0.88rem;
+  font-size: 0.875rem;
   white-space: nowrap;
 }
 .archive-status.is-solved {
-  color: var(--ok);
+  align-items: center;
+  color: var(--ink);
   font-weight: 700;
 }
 .archive-status.is-partial {
@@ -1062,73 +1202,178 @@ a {
   font-weight: 500;
 }
 
-/* ---- 入口（今日の問題のカード） ---- */
-.hub h1 {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
-}
-.hub-date {
-  font-size: 0.9rem;
-  font-weight: 500;
+/* ---- 入口（今日の問題）----
+ * 主役は今日の盤面の小さな絵（hub.ts の thumbHtml）。カードの箱は使わず、絵と文字を横に並べる。
+ * 狭い画面でも横並びのまま（絵 7.5rem ＋ 文字）。広い画面では 2 問を左右に置き、絵を大きくする。
+ */
+.hub-head {
+  margin-bottom: 1.25rem;
 }
 .hub-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  gap: 1.5rem 2.5rem;
 }
 .hub-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0 1.25rem;
+}
+.hub-card + .hub-card {
+  /* 縦に積んだときだけ見える区切り（横に並ぶと上端がそろうので線は上にはみ出さない） */
+  border-top: 1px solid var(--border);
+  padding-top: 1.5rem;
+}
+@container hubcards (inline-size >= 50.5rem) {
+  .hub-card + .hub-card {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+.hub-cards {
+  container: hubcards / inline-size;
+}
+.hub-body {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: start;
 }
 .hub-title {
   margin: 0;
-  font-size: 1.1rem;
+  font-size: 1.125rem;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0.2rem 0.6rem;
+  gap: 0 0.6rem;
 }
 .hub-sub {
-  font-size: 0.8rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 500;
   color: var(--ink-soft);
 }
-.hub-status {
+.hub-status,
+.hub-streak {
   margin: 0;
+  font-size: 0.875rem;
 }
-.hub-card .play-actions {
-  justify-content: flex-start;
-  margin: 0.4rem 0 0;
+.hub-streak {
+  color: var(--ink-soft);
+}
+.hub-streak b {
+  color: var(--ink);
+  font-size: 1rem;
 }
 /* カードの中では右寄せにしない */
 .hub-status .archive-status {
   margin-left: 0;
 }
-.hub-streak {
-  margin: 0;
-  font-size: 0.88rem;
+.hub-actions {
+  margin: 0.5rem 0 0.25rem;
 }
 .hub-links {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1rem;
-  margin: 0.25rem 0 0;
-  font-size: 0.88rem;
+  margin: 0;
+  font-size: 0.875rem;
 }
 .hub-links a {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--target);
 }
+
+/* 小さな盤面。マスの文字の大きさは絵の幅（cqi）から決める */
+.hub-thumb {
+  position: relative;
+  inline-size: 7.5rem;
+  container-type: inline-size;
+}
+@media (min-width: 40rem) {
+  .hub-thumb {
+    inline-size: 12rem;
+  }
+}
+.mg {
+  display: grid;
+  aspect-ratio: 1;
+  line-height: 1;
+}
+.mg-7 .mg {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  border: 2px solid var(--grid-line);
+  background: var(--grid-line);
+}
+.mg-9 .mg {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  border: 2px solid var(--np-box);
+  background: var(--np-cell);
+}
+.mg-c {
+  display: grid;
+  place-items: center;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+.mg-7 .mg-c {
+  background: var(--cell-bg);
+  font-size: calc((100cqi - 10px) / 7 * 0.58);
+}
+.mg-7 .mg-c.is-black {
+  background: var(--block);
+}
+.mg-9 .mg-c {
+  border-right: 1px solid var(--np-line);
+  border-bottom: 1px solid var(--np-line);
+  font-size: calc((100cqi - 4px) / 9 * 0.62);
+}
+.mg-9 .mg-c:nth-child(9n) {
+  border-right: 0;
+}
+.mg-9 .mg-c:nth-last-child(-n + 9) {
+  border-bottom: 0;
+}
+.mg-9 .mg-c.bx-r {
+  border-right: 1.5px solid var(--np-box);
+}
+.mg-9 .mg-c.bx-b {
+  border-bottom: 1.5px solid var(--np-box);
+}
+.mg-c.is-given {
+  color: var(--np-given);
+  font-weight: 800;
+}
+.mg-7 .mg-c.is-hand {
+  font-family: var(--font-hand);
+  font-weight: 600;
+  color: var(--cell-ink);
+}
+.mg-9 .mg-c.is-hand {
+  font-family: var(--font-hand);
+  font-weight: 600;
+  color: var(--np-entry);
+}
+/* 完答: 絵からはみ出すくらいの花丸 */
+.hanamaru-stamp {
+  position: absolute;
+  inset: -14%;
+  inline-size: 128%;
+  block-size: 128%;
+  stroke-width: 1.8;
+  rotate: -8deg;
+  pointer-events: none;
+}
+
 .hub-paper {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0.25rem 0.75rem;
-  margin: 1rem 0 0;
+  margin: 2rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
 }
 .hub-paper a {
   display: inline-flex;
@@ -1136,12 +1381,8 @@ a {
   min-block-size: var(--target);
   font-weight: 700;
 }
-.hub-paper .muted {
-  font-size: 0.85rem;
-}
 .hub-note {
-  margin-top: 1.25rem;
-  font-size: 0.85rem;
+  margin-top: 1rem;
 }
 
 /* ---- マイページの統計（ゲームごと。広い画面では横に並べる） ---- */
@@ -1153,51 +1394,50 @@ a {
 .stats-game h2 {
   margin: 1rem 0 0;
 }
+/* 連続日数は大きな数字だけ。ほかの数字は罫線の帳面に（箱を並べない） */
 .streak-hero {
-  margin: 1rem 0 0.75rem;
-  padding: 1rem 1.25rem;
-  text-align: center;
+  margin: 0.75rem 0 1rem;
 }
 .streak-hero p {
   margin: 0;
 }
 .streak-label {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   color: var(--ink-soft);
 }
 .streak-value {
-  font-size: 2.6rem;
-  font-weight: 900;
+  font-size: 2.25rem;
+  font-weight: 800;
   line-height: 1.2;
 }
 .stat-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 1.5rem;
   margin: 0 0 1rem;
+  border-bottom: 1px solid var(--border);
 }
 .stat-tile {
   display: flex;
-  flex-direction: column-reverse;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  padding: 0.75rem;
-  text-align: center;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-top: 1px solid var(--border);
+  padding: 0.5rem 0;
 }
 .stat-value {
   margin: 0;
-  font-size: 1.6rem;
+  font-size: 1.125rem;
   font-weight: 800;
 }
 .stat-unit {
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   margin-left: 0.15rem;
   color: var(--ink-soft);
   font-weight: 500;
 }
 .stat-label {
-  font-size: 0.82rem;
+  font-size: 0.875rem;
   color: var(--ink-soft);
 }
 
@@ -1219,7 +1459,7 @@ a {
 }
 .transfer-notes {
   color: var(--ink-soft);
-  font-size: 0.82rem;
+  font-size: 0.75rem;
   padding-left: 1.1rem;
   margin: 0.5rem 0;
 }
@@ -1230,7 +1470,7 @@ a {
 }
 .transfer-enter label {
   font-weight: 700;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 .transfer-enter p {
   margin: 0;
@@ -1255,7 +1495,7 @@ a {
 /* ---- ランキング（盤面ページの注記・完成パネル・ランキングページ・マイページの名前）---- */
 .rank-clock-note {
   margin: 0 0 0.5rem;
-  font-size: 0.8rem;
+  font-size: 0.75rem;
   color: var(--ink-soft);
 }
 .solved-rank {
@@ -1265,7 +1505,7 @@ a {
   margin: 0.25rem 0;
 }
 .solved-rank-line b {
-  font-size: 1.1rem;
+  font-size: 1.125rem;
   margin-right: 0.25rem;
 }
 .rank-date {
@@ -1281,32 +1521,27 @@ a {
   display: flex;
   gap: 0.25rem;
   margin: 0.25rem 0 0.75rem;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 2px solid var(--ink);
 }
 .rank-tabs a {
   display: inline-flex;
   align-items: center;
   min-block-size: var(--target);
   padding: 0 0.8rem;
-  margin-bottom: -1px;
-  border-bottom: 3px solid transparent;
   color: var(--ink-soft);
   text-decoration: none;
 }
 .rank-tabs a:hover {
   color: var(--ink);
-}
-.rank-tabs a[aria-current="page"] {
-  color: var(--ink);
-  font-weight: 700;
-  border-bottom-color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.3em;
 }
 .rank-nav {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1rem;
   margin: 0.25rem 0 0.5rem;
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 .rank-nav a {
   display: inline-flex;
@@ -1323,7 +1558,7 @@ a {
   width: 100%;
   border-collapse: collapse;
   background: var(--surface);
-  font-size: 0.9rem;
+  font-size: 0.875rem;
 }
 .rank-table th,
 .rank-table td {
@@ -1336,6 +1571,7 @@ a {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--ink-soft);
+  border-bottom: 2px solid var(--ink);
 }
 .rank-table th:nth-child(2),
 .rank-table td:nth-child(2) {
@@ -1345,13 +1581,13 @@ a {
   width: 100%;
 }
 .rank-table tr.is-me td {
-  background: var(--accent-soft);
+  background: var(--word-bg);
   font-weight: 700;
 }
 .rank-you {
   margin-left: 0.2rem;
   font-size: 0.75rem;
-  color: var(--accent-ink);
+  color: var(--ink);
   white-space: nowrap;
 }
 .rank-gap td {
@@ -1386,7 +1622,7 @@ a {
   .header-nav a,
   .sub-nav a {
     padding: 0.2rem 0.35rem;
-    font-size: 0.82rem;
+    font-size: 0.8125rem;
   }
   .rank-table th,
   .rank-table td {
@@ -1402,10 +1638,9 @@ a {
 }
 .np-level {
   margin-left: 0.5rem;
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  padding: 0.05rem 0.5rem;
-  border-radius: 999px;
+  padding: 0.05rem 0.45rem;
   border: 1px solid var(--border-strong);
   color: var(--ink-soft);
   vertical-align: middle;
@@ -1431,6 +1666,7 @@ a {
   width: 100%;
 }
 .np-grid {
+  position: relative; /* 完成の花丸（.solved-stamp）を重ねる基準 */
   display: grid;
   grid-template-rows: repeat(9, var(--np-size));
   width: calc(var(--np-size) * 9 + 6px);
@@ -1453,7 +1689,8 @@ a {
   border-bottom: 1px solid var(--np-line);
   cursor: pointer;
   color: var(--np-entry);
-  font-size: calc(var(--np-size) * 0.56);
+  font-family: var(--font-hand);
+  font-size: calc(var(--np-size) * 0.6);
   font-weight: 600;
   line-height: 1;
   outline: none;
@@ -1470,8 +1707,11 @@ a {
 .np-cell.bx-b {
   border-bottom: 2px solid var(--np-box);
 }
+/* 手がかりは活字（自分で入れた数字だけ手書き） */
 .np-cell.is-given {
   color: var(--np-given);
+  font-family: var(--font-print);
+  font-size: calc(var(--np-size) * 0.54);
   font-weight: 800;
 }
 .np-cell.is-peer {
@@ -1523,7 +1763,7 @@ a {
   right: 0;
   border-style: solid;
   border-width: 0 calc(var(--np-size) * 0.22) calc(var(--np-size) * 0.22) 0;
-  border-color: transparent var(--accent) transparent transparent;
+  border-color: transparent var(--hint-mark) transparent transparent;
 }
 .np-digit:empty {
   display: none;
@@ -1531,6 +1771,7 @@ a {
 .np-notes {
   position: absolute;
   inset: 2px;
+  font-family: var(--font-print);
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
@@ -1565,7 +1806,8 @@ a {
   gap: 0;
   padding: 0.3rem 0 0.2rem;
   min-block-size: max(var(--target), 2.9rem);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
+  border-bottom-color: var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
@@ -1575,12 +1817,12 @@ a {
   background: var(--surface-2);
 }
 .np-pad-d {
-  font-size: 1.35rem;
+  font-size: 1.5rem;
   font-weight: 700;
   line-height: 1.1;
 }
 .np-pad-left {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   color: var(--ink-soft);
 }
 .np-pad-digit.is-done {
@@ -1591,7 +1833,7 @@ a {
   border-style: dashed;
 }
 .np-pad.is-note .np-pad-d {
-  font-size: 0.95rem;
+  font-size: 1rem;
 }
 .np-pad-tools {
   display: grid;
@@ -1601,11 +1843,12 @@ a {
 .np-tool {
   min-block-size: var(--target);
   padding: 0.35rem 0.25rem;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
+  border-bottom-color: var(--border-strong);
   border-radius: var(--r-sm);
   background: var(--surface);
   color: var(--ink);
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   cursor: pointer;
 }
 .np-tool:hover:not(:disabled) {
@@ -1624,7 +1867,7 @@ a {
 /* ヒントの欄 */
 .np-hint p {
   margin: 0.2rem 0;
-  font-size: 0.92rem;
+  font-size: 0.875rem;
 }
 .np-hint-stage {
   font-weight: 800;
@@ -1635,7 +1878,7 @@ a {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.3rem 1rem;
-  font-size: 0.82rem;
+  font-size: 0.75rem;
 }
 .np-hint-legend > span {
   display: inline-flex;
@@ -1697,31 +1940,12 @@ a {
     min-block-size: 3.6rem;
   }
   .np-pad-d {
-    font-size: 1.6rem;
+    font-size: 1.5rem;
   }
   .np-pad-tools {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .np-grid.is-celebrate .np-cell.is-solved {
-    animation: np-pop 0.45s ease-out both;
-    animation-delay: calc(var(--d, 0) * 40ms);
-  }
-}
-@keyframes np-pop {
-  0% {
-    scale: 1;
-  }
-  50% {
-    scale: 1.08;
-    background: var(--ok-bg);
-  }
-  100% {
-    scale: 1;
-  }
-}
-
 /* ---- フッター ---- */
 .site-footer {
   border-top: 1px solid var(--border);
@@ -1729,6 +1953,6 @@ a {
 }
 .site-footer p {
   color: var(--ink-soft);
-  font-size: 0.78rem;
+  font-size: 0.75rem;
   padding: 1rem 0;
 }

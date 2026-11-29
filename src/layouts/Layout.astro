@@ -1,6 +1,7 @@
 ---
 import "../styles/globals.css";
 import type { GameKey } from "../lib/routes";
+import { hanamaruPath } from "../lib/hanamaru";
 
 /** hub = 入口（今日の 2 問）。today / archive / ranking / paper はゲームの中のページ（game と組で使う） */
 export type PageKey = "hub" | "today" | "archive" | "ranking" | "paper" | "mypage";
@@ -32,6 +33,8 @@ const SUB: Record<GameKey, { key: PageKey; label: string; path: string }[]> = {
   ],
 };
 const gameLabel = GAMES.find((g) => g.key === game)?.label ?? "";
+// 花丸の線は 1 回だけ書き出し、画面側は <use href="#xw-hanamaru"> で参照する（ui.ts の hanamaruSvg）
+const hanamaru = hanamaruPath();
 ---
 
 <!doctype html>
@@ -44,14 +47,15 @@ const gameLabel = GAMES.find((g) => g.key === game)?.label ?? "";
     <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#f7f3ea" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#191714" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f5f7f4" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#161a20" media="(prefers-color-scheme: dark)" />
   </head>
   <body>
+    <svg class="sprite" aria-hidden="true" focusable="false"><symbol id="xw-hanamaru" viewBox="0 0 100 100"><path d={hanamaru} pathLength="1" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"></path></symbol></svg>
     <!-- ヘッダーは静的に出す（JS 前でもナビが使え、後から差し込んでレイアウトがずれることもない） -->
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href={base} aria-current={page === "hub" ? "page" : undefined}>x<span class="brand-accent">word</span></a>
+        <a class="brand" href={base} aria-current={page === "hub" ? "page" : undefined}><span class="brand-cell">x</span>word</a>
         <nav class="header-nav" aria-label="サイト">
           {GAMES.map((g) => <a href={base + g.key} aria-current={g.key === game ? "true" : undefined}>{g.label}</a>)}
           <a href={base + "mypage"} aria-current={page === "mypage" ? "page" : undefined}>マイページ</a>

@@ -186,7 +186,7 @@ function statsHtml(deps: AppDeps, game: "crossword" | "nanpure"): string {
   const label = game === "crossword" ? "クロスワード" : "ナンプレ";
   return `<section class="stats-game" data-game="${game}" aria-labelledby="xw-stats-${game}">
     <h2 id="xw-stats-${game}">${label}</h2>
-    <div class="streak-hero card">
+    <div class="streak-hero">
       <p class="streak-label">いまの連続</p>
       <p class="streak-value tnum" data-role="streak-${game}">${stats.currentStreak}<span class="stat-unit">日</span></p>
       <p class="muted">${stats.currentStreak > 0 ? "過去の問題を解いても、抜けた日を埋められます" : "今日の問題を解くと 1 日目"}</p>

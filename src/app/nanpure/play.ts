@@ -30,7 +30,7 @@ import type { AppDeps, Link, LocalResult, Ranking } from "../../lib/types";
 import { renderRankPanel } from "../rankpanel";
 import { archiveHref, puzzleHref, shareUrl } from "../routes";
 import { dropLinkIfBad, withLink } from "../serverlink";
-import { announce, closeDialog, confirmAction, errorMessage, esc, finePointer, notify, openDialog, supportsPopover, togglePopover } from "../ui";
+import { announce, closeDialog, confirmAction, errorMessage, esc, finePointer, notify, openDialog, stampHanamaru, supportsPopover, togglePopover } from "../ui";
 
 export type PlayMode = "daily" | "paper";
 
@@ -1043,6 +1043,7 @@ export class NanpureView {
     this.root.querySelector<HTMLElement>(".timer-btn")?.setAttribute("disabled", "");
     this.renderMenu();
     this.fitBoard();
+    stampHanamaru(this.gridEl, justSolved);
     if (justSolved) {
       this.gridEl.classList.add("is-celebrate");
       this.root.querySelector<HTMLElement>("#np-solved-title")?.focus();

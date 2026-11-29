@@ -300,6 +300,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   await tick();
   assert(world.calls.check === 1, "答え合わせが 1 回呼ばれる");
   assert(dom.root.querySelectorAll(".xw-cell.is-wrong").length === 1, "誤りマスが 1 つ赤くなる");
+  assert(dom.root.querySelector(".solved-stamp") === null, "誤りがあるうちは花丸を出さない");
   typeIntoSlot(dom, first.id, gen.answers[first.id]!);
   assert(dom.root.querySelectorAll(".xw-cell.is-wrong").length === 0, "入力し直すと赤表示が消える");
 
@@ -308,6 +309,7 @@ function typeIntoSlot(dom: ReturnType<typeof setupDom>, slotId: string, text: st
   await tick();
   assert(world.calls.check === 2, "2 回目の答え合わせ");
   assert(dom.root.querySelector(".solved-panel") !== null, "完成パネルが出る");
+  assert(dom.root.querySelectorAll(".xw-grid-wrap .solved-stamp").length === 1, "完成した盤面にだけ花丸が 1 つ重なる");
   const results = readResults(kv);
   assert(results[DATE]?.solved === true && results[DATE].checks === 2, "端末の結果が solved / checks=2 で残る");
   assert(results[DATE]!.syncedTo.length === 0, "未連携なので未同期");
@@ -883,6 +885,8 @@ const [rowA, rowB] = (() => {
   const card = (g: string) => dom.root.querySelector<HTMLElement>(`.hub-card[data-game="${g}"]`)!;
   assert(card("crossword").textContent!.includes("完答") && card("crossword").textContent!.includes("4:12"), "クロスワードのカード: 完答とタイム");
   assert(card("nanpure").textContent!.includes("途中") && card("nanpure").textContent!.includes("上級"), "ナンプレのカード: 途中と段階");
+  // 花丸は完答の印。途中・未挑戦の絵には付けない
+  assert(card("crossword").querySelector(".hanamaru-stamp") !== null && card("nanpure").querySelector(".hanamaru-stamp") === null, "花丸は完答したゲームの絵にだけ付く");
   const blank = memoryKV();
   blank.set(`xword:nanpure:progress:v1:${DATE}`, JSON.stringify({ cells: NP.givens, notes: new Array(81).fill(0), elapsedSec: 10, checks: 0, reveals: 0, revealed: [] }));
   const dom2 = setupDom("http://localhost/xword/");

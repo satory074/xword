@@ -26,6 +26,21 @@ export function renderErrorPanel(root: HTMLElement, msg: string): void {
   root.innerHTML = `<pre class="error-panel">${esc(msg)}</pre>`;
 }
 
+/**
+ * 花丸（完答の印）。線は Layout.astro の <symbol id="xw-hanamaru">（src/lib/hanamaru.ts）を参照する。
+ * 飾りなので読み上げない（完答は必ず文字でも書く）。線の太さ・色・描く動きは CSS（.hanamaru）が決める
+ */
+export function hanamaruSvg(cls = ""): string {
+  return `<svg class="hanamaru${cls ? ` ${cls}` : ""}" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><use href="#xw-hanamaru"></use></svg>`;
+}
+
+/** 完成した盤面に花丸を重ねる（飾り。押せない・読み上げない）。いま解けたときだけ赤ペンで描く動きを付ける */
+export function stampHanamaru(host: HTMLElement | null, draw: boolean): void {
+  if (!host) return;
+  host.querySelector(".solved-stamp")?.remove();
+  host.insertAdjacentHTML("beforeend", `<div class="solved-stamp" aria-hidden="true">${hanamaruSvg(draw ? "hanamaru-board is-drawing" : "hanamaru-board")}</div>`);
+}
+
 // ---- 通知 ----
 // 読み上げはページ読み込み時からある #xw-live（polite）/ #xw-alert（assertive）に書く。見た目のトーストは .toasts に出す。
 // Layout.astro が置くが、domtest の DOM には無いので無ければ作る。

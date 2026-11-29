@@ -31,7 +31,7 @@ import { renderRankPanel } from "./rankpanel";
 import { dropLinkIfBad, withLink } from "./serverlink";
 import { syncOnBoot } from "./sync";
 import { archiveHref, puzzleHref, shareUrl } from "./routes";
-import { announce, closeDialog, errorMessage, esc, finePointer, notify, openDialog, supportsPopover, togglePopover } from "./ui";
+import { announce, closeDialog, errorMessage, esc, finePointer, notify, openDialog, stampHanamaru, supportsPopover, togglePopover } from "./ui";
 
 interface PlaySlot extends Slot {
   clue: string;
@@ -671,6 +671,7 @@ class PlayView {
     this.hidden.blur(); // 完成したら OS キーボードを閉じる
     this.fitBoard();
     if (s.isToday) this.startCountdown();
+    stampHanamaru(this.root.querySelector<HTMLElement>(".xw-grid-wrap"), justSolved);
     if (justSolved) {
       this.root.querySelector<HTMLElement>('[data-role="grid"]')?.classList.add("is-celebrate");
       // 結果は見出しへのフォーカスで読み上げられる（同時にトーストは出さない）
@@ -1337,4 +1338,3 @@ function dialogsHtml(): string {
     </div>
   </dialog>`;
 }
-

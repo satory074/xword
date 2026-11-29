@@ -44,6 +44,7 @@ npm run nanpure:stats > file.sql                  # 段階ごとの解答時間�
 - 答え合わせの結果は状態行（`statusMsg`。盤面へ書くと null に戻る）。トーストだけに出る情報を作らない。通知は `ui.ts` の `notify`（見た目）/ `announce`（読み上げ。#xw-live）。「入力を消す」・マイページの作り直し／連携解除／削除は確認ダイアログを通す（domtest ⑤⑧）
 - `<dialog>`・popover は jsdom 29 に無い。`openDialog`/`closeDialog`/`togglePopover`（ui.ts）が属性の切り替えで代用する。Tailwind の初期化が `margin: 0` にするので `.dialog` に `margin: auto` が要る
 - 配色はトークン経由だけ（直書きするとダークで反転しない）。ダークは白マスを灰にして黒マスと 3:1。値を変えたらコントラストを測り直す
+- **見た目は「問題集に書き込む」**（README「画面の配置」）: 活字（問題・手がかり・ヒントで開いた文字）と手書き（自分で入れたカナと数字。`--font-hand` = Klee One）を書体で分ける。蛍光ペン（`--marker`/`--word-bg`/`--cursor`）は今いる場所、赤ペン（`--pen-red`）は採点。**花丸は完答の印にだけ使う**（domtest ⑱・①）。手書きの書体はカタカナと数字の分割ファイル 3 つだけを `unicode-range` で読むので、ほかの文字に `--font-hand` を当てても活字のまま
 - **ヒントは 1 マス 1 文字**（`reveal_cell`）。`solves.reveals` は 003 以降「文字数」（002 までの行は語数）。旧 `reveal_slot` はキャッシュされた旧クライアント用に残し、`004_drop_reveal_slot.sql` で削除する
 - Supabase 無料枠は 1 週間無アクセスで停止 → `.github/workflows/keepalive.yml` が毎日 RPC を叩く
 - **同じ Supabase プロジェクトに `hiiki-ateru`（12球団当て）の集計が同居する**: スキーマ `hiiki`（API に出さない）と、public の関数 `hiiki_record_result`（anon 可）・`hiiki_export_counts`（service_role だけ）。定義は `../hiiki-ateru/supabase/migrations/001_hiiki.sql`。2026-11-25 に MCP で適用したので、**本番のマイグレーション履歴に `hiiki_001_counts` が並ぶ**（xword の `supabase/migrations/` には無い。消さない）。xword の sqltest ⑭ の許可リストは xword のマイグレーションだけを見るので影響しないが、本番の anon が呼べる関数はこの 1 つ分増える。keepalive はこの workflow が兼ねる

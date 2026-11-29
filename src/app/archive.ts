@@ -6,7 +6,7 @@ import { CROSSWORD, type GameDef } from "./games";
 import type { BootFn } from "./real";
 import { puzzleHref } from "./routes";
 import { syncOnBoot } from "./sync";
-import { esc } from "./ui";
+import { esc, hanamaruSvg } from "./ui";
 
 /** 管理者の端末だけに在庫警告を出す（localStorage に xword:admin=1 を手で入れる）。一般の閲覧者には見せない */
 const ADMIN_KEY = "xword:admin";
@@ -14,7 +14,7 @@ const ADMIN_KEY = "xword:admin";
 function statusHtml(r: LocalResult | undefined): string {
   if (r?.solved) {
     const hint = r.reveals > 0 ? `・ヒント ${r.reveals}` : "";
-    return `<span class="archive-status is-solved"><span aria-hidden="true">✓</span> 完答${hint}<span class="tnum archive-time">${fmtDuration(r.durationSec)}</span></span>`;
+    return `<span class="archive-status is-solved">${hanamaruSvg("hanamaru-mark")}完答${hint}<span class="tnum archive-time">${fmtDuration(r.durationSec)}</span></span>`;
   }
   if (r) return `<span class="archive-status is-partial"><span aria-hidden="true">◐</span> 途中 <span class="tnum">${r.correctCells}/${r.totalCells}</span></span>`;
   return `<span class="archive-status">未挑戦</span>`;
